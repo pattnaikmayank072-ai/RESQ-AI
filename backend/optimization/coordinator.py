@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Sequence
+from typing import Optional, Sequence
 
 import numpy as np
 from pydantic import BaseModel
@@ -64,7 +64,7 @@ class DispatchCoordinator:
         self,
         incidents: Sequence[IncidentLike],
         responders: Sequence[ResponderLike],
-        route_fn: RouteFn,
+        route_fn: Optional[RouteFn] = None,
     ) -> CoordinatorResult:
         pending_incidents = [
             inc

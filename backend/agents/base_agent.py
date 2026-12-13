@@ -5,6 +5,8 @@ from typing import Callable, Optional, Protocol, Sequence
 
 from pydantic import BaseModel
 
+from routing.road_network import road_network
+
 RouteFn = Callable[[str, str], Optional[tuple[float, float, list[str]]]]
 
 SEVERITY_URGENCY = {
@@ -117,11 +119,26 @@ class BaseSpecialistAgent(ABC):
 
         return round(fleet_scarcity + 0.5 * max_regret, 2)
 
+    def _resolve_route(
+        self,
+        source: str,
+        target: str,
+        route_fn: Optional[RouteFn],
+    ) -> Optional[tuple[float, float, list[str]]]:
+        """Query dynamic shortest route from road_network or a custom route_fn."""
+        if route_fn is not None:
+            return route_fn(source, target)
+        result = road_network.shortest_route(source, target)
+        if result is None:
+            return None
+        total_time, path = result
+        return total_time, road_network.route_distance(path), path
+
     def generate_bids(
         self,
         incidents: Sequence[IncidentLike],
         responders: Sequence[ResponderLike],
-        route_fn: RouteFn,
+        route_fn: Optional[RouteFn] = None,
     ) -> list[AgentBid]:
         """Inspect available units, verify constraints, and submit CNP bids."""
         pending_incidents = [
@@ -142,7 +159,7 @@ class BaseSpecialistAgent(ABC):
                 eligible, capability_match, note = self._check_capability(unit, inc)
                 if not eligible:
                     continue
-                route_info = route_fn(unit.node_id, inc.node_id)
+                route_info = self._resolve_route(unit.node_id, inc.node_id, route_fn)
                 if route_info is None:
                     continue
                 route_cache[(unit.id, inc.id)] = route_info

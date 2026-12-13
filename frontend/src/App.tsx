@@ -15,126 +15,20 @@ import {
   Sparkles,
   Truck,
 } from 'lucide-react'
+import { ChaosControls } from './components/ChaosControls'
+import { CityMap } from './components/CityMap'
+import type {
+  CoordinatorBidLogEntry,
+  DecisionExplanation,
+  DispatchAssignment,
+  DispatchResponse,
+  Responder,
+  ResqAiDispatchResponse,
+  RoadNode,
+  WorldState,
+} from './types/dispatch'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
-
-interface RoadNode {
-  id: string
-  name: string
-  lat: number
-  lng: number
-  zone: string
-}
-
-interface RoadEdge {
-  source: string
-  target: string
-  distance_km: number
-  travel_time_min: number
-  road_name: string
-  status: string
-}
-
-interface Incident {
-  id: string
-  title: string
-  type: string
-  severity: 'critical' | 'high' | 'medium' | 'low' | string
-  node_id: string
-  required_unit_type: string
-  status: 'pending' | 'dispatched' | 'resolved' | string
-  assigned_responder_id: string | null
-  eta_minutes: number | null
-  reported_at: string
-}
-
-interface Responder {
-  id: string
-  callsign: string
-  unit_type: string
-  node_id: string
-  status: 'available' | 'dispatched' | string
-  assigned_incident_id: string | null
-}
-
-interface WorldSummary {
-  total_incidents: number
-  pending_incidents: number
-  dispatched_incidents: number
-  total_responders: number
-  available_responders: number
-  dispatched_responders: number
-}
-
-interface WorldState {
-  city_name: string
-  nodes: RoadNode[]
-  edges: RoadEdge[]
-  incidents: Incident[]
-  responders: Responder[]
-  summary: WorldSummary
-}
-
-interface DispatchAssignment {
-  incident_id: string
-  incident_title: string
-  responder_id: string
-  responder_callsign: string
-  unit_type: string
-  from_node: string
-  to_node: string
-  travel_time_min: number
-  distance_km: number
-  route: string[]
-}
-
-interface DecisionExplanation {
-  incident_id: string
-  incident_title: string
-  winning_agent: string
-  winning_unit_id: string
-  winning_unit_callsign: string
-  travel_time_min: number
-  bid_score: number
-  conflict_resolved: boolean
-  summary: string
-  held_back_units: string[]
-}
-
-interface CoordinatorBidLogEntry {
-  agent_name: string
-  unit_id: string
-  unit_callsign: string
-  unit_type: string
-  incident_id: string
-  incident_title: string
-  incident_severity: string
-  from_node: string
-  to_node: string
-  travel_time_min: number
-  distance_km: number
-  route: string[]
-  capability_match: number
-  scarcity_opportunity_cost: number
-  bid_cost: number
-  bid_score: number
-  rationale: string
-  won: boolean
-  decision_note: string
-}
-
-interface DispatchResponse {
-  assignments: DispatchAssignment[]
-  unassigned_incident_ids: string[]
-  total_travel_cost: number
-  world_state: WorldState
-}
-
-interface ResqAiDispatchResponse extends DispatchResponse {
-  conflicts_resolved: number
-  decision_explanations: DecisionExplanation[]
-  bid_log: CoordinatorBidLogEntry[]
-}
 
 interface RunMetrics {
   assignedCount: number
@@ -295,6 +189,25 @@ export function App() {
       setDispatching(false)
     }
   }
+
+  const handleChaosSuccess = useCallback((data: ResqAiDispatchResponse, message: string) => {
+    setError(null)
+    setWorldState(data.world_state)
+    setAssignments(data.assignments)
+    setActiveMode('resq-ai')
+    setDecisionExplanations(data.decision_explanations)
+    setBidLog(data.bid_log)
+    if (data.assignments.length > 0) {
+      setResqAiMetrics(
+        computeRunMetrics(data.assignments, data.total_travel_cost, data.conflicts_resolved)
+      )
+    }
+    setStatusMessage(message)
+  }, [])
+
+  const handleChaosError = useCallback((message: string) => {
+    setError(message)
+  }, [])
 
   const nodesById = useMemo(() => {
     const map = new Map<string, RoadNode>()
@@ -476,6 +389,22 @@ export function App() {
             </div>
           </div>
         </section>
+
+        {/* Interactive Leaflet Map & Live Disruption Controls */}
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+          <div className="xl:col-span-8">
+            <CityMap worldState={worldState} assignments={assignments} />
+          </div>
+          <div className="xl:col-span-4">
+            <ChaosControls
+              apiBaseUrl={API_BASE_URL}
+              worldState={worldState}
+              disabled={loading || dispatching}
+              onChaosSuccess={handleChaosSuccess}
+              onChaosError={handleChaosError}
+            />
+          </div>
+        </div>
 
         {/* Side-by-Side Baseline vs RESQ-AI Comparison */}
         <section
@@ -753,7 +682,9 @@ export function App() {
                               className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${
                                 responder.status === 'available'
                                   ? 'bg-emerald-500/20 text-emerald-300'
-                                  : 'bg-sky-500/20 text-sky-300'
+                                  : responder.status === 'offline'
+                                    ? 'bg-rose-500/20 text-rose-300'
+                                    : 'bg-sky-500/20 text-sky-300'
                               }`}
                             >
                               {responder.status}

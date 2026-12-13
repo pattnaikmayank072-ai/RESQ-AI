@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from typing import Optional
 
-import networkx as nx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -14,6 +14,7 @@ from optimization.coordinator import (
     DecisionExplanation,
     DispatchCoordinator,
 )
+from routing.road_network import RoadNetwork, road_network as shared_road_network
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 
@@ -25,21 +26,34 @@ SEVERITY_PRIORITY = {
 }
 
 
+UNIT_TYPE_BY_INCIDENT_TYPE = {
+    "medical": "ambulance",
+    "fire": "fire_truck",
+    "police": "police_unit",
+    "traffic": "police_unit",
+    "rescue": "rescue_unit",
+    "recon": "drone",
+    "drone": "drone",
+    "surveillance": "drone",
+}
+
+
 class RoadNode(BaseModel):
     id: str
     name: str
     lat: float
     lng: float
-    zone: str
+    zone: str = ""
 
 
 class RoadEdge(BaseModel):
     source: str
     target: str
-    distance_km: float
+    distance_km: float = 0.0
     travel_time_min: float
     road_name: str
     status: str = "open"
+    is_closed: bool = False
 
 
 class Incident(BaseModel):
@@ -62,6 +76,7 @@ class Responder(BaseModel):
     node_id: str
     status: str = "available"
     assigned_incident_id: Optional[str] = None
+    route: list[str] = []
 
 
 class WorldSummary(BaseModel):
@@ -71,6 +86,7 @@ class WorldSummary(BaseModel):
     total_responders: int
     available_responders: int
     dispatched_responders: int
+    offline_responders: int = 0
 
 
 class WorldStateResponse(BaseModel):
@@ -79,6 +95,7 @@ class WorldStateResponse(BaseModel):
     edges: list[RoadEdge]
     incidents: list[Incident]
     responders: list[Responder]
+    active_routes: dict[str, list[str]] = {}
     summary: WorldSummary
 
 
@@ -108,59 +125,96 @@ class ResqAiDispatchResponse(DispatchResponse):
     bid_log: list[CoordinatorBidLogEntry] = []
 
 
+class CloseRoadRequest(BaseModel):
+    source: Optional[str] = None
+    target: Optional[str] = None
+    road_name: Optional[str] = None
+    is_closed: Optional[bool] = None
+
+
+class SpawnIncidentRequest(BaseModel):
+    id: Optional[str] = None
+    title: str = "Emergency Incident"
+    type: str = "medical"
+    severity: str = "high"
+    node_id: str
+    required_unit_type: Optional[str] = None
+    reported_at: Optional[str] = None
+
+
+class FailUnitRequest(BaseModel):
+    responder_id: Optional[str] = None
+    callsign: Optional[str] = None
+
+
 class WorldStateStore:
     """In-memory world state loaded from the synthetic city grid JSON files."""
 
     def __init__(self, data_dir: Path = DATA_DIR) -> None:
         self.data_dir = data_dir
+        self.road_network: RoadNetwork = (
+            shared_road_network
+            if data_dir == DATA_DIR
+            else RoadNetwork(data_dir / "road_network.json")
+        )
         self.city_name: str = ""
         self.nodes: list[RoadNode] = []
         self.edges: list[RoadEdge] = []
         self.incidents: list[Incident] = []
         self.responders: list[Responder] = []
-        self.graph: nx.Graph = nx.Graph()
         self.reset()
 
     def reset(self) -> None:
         """Reload initial network, incidents, and responders from JSON files."""
-        road_data = json.loads((self.data_dir / "road_network.json").read_text(encoding="utf-8"))
+        self.road_network.reload()
         incidents_data = json.loads((self.data_dir / "incidents.json").read_text(encoding="utf-8"))
         responders_data = json.loads((self.data_dir / "responders.json").read_text(encoding="utf-8"))
 
-        self.city_name = road_data.get("city_name", "MetroGrid-10")
-        self.nodes = [RoadNode(**n) for n in road_data["nodes"]]
-        self.edges = [RoadEdge(**e) for e in road_data["edges"]]
+        self.city_name = self.road_network.city_name
+        self.nodes = [
+            RoadNode(**attrs)
+            for _, attrs in self.road_network.graph.nodes(data=True)
+        ]
+        self.edges = [
+            RoadEdge(
+                source=attrs["source"],
+                target=attrs["target"],
+                distance_km=attrs.get("distance_km", 0.0),
+                travel_time_min=attrs.get("travel_time", attrs.get("travel_time_min", 1.0)),
+                road_name=attrs.get("road_name", f"{u}-{v}"),
+                status=attrs.get("status", "open"),
+                is_closed=bool(attrs.get("is_closed", False)),
+            )
+            for u, v, attrs in self.road_network.graph.edges(data=True)
+        ]
         self.incidents = [Incident(**inc) for inc in incidents_data]
         self.responders = [Responder(**res) for res in responders_data]
-        self.graph = self._build_graph(self.nodes, self.edges)
 
-    @staticmethod
-    def _build_graph(nodes: list[RoadNode], edges: list[RoadEdge]) -> nx.Graph:
-        graph = nx.Graph()
-        for node in nodes:
-            graph.add_node(node.id, **node.model_dump())
-        for edge in edges:
-            if edge.status == "open":
-                graph.add_edge(
-                    edge.source,
-                    edge.target,
-                    distance_km=edge.distance_km,
-                    travel_time_min=edge.travel_time_min,
-                    road_name=edge.road_name,
-                )
-        return graph
+    def _sync_edges_from_graph(self) -> None:
+        for edge in self.edges:
+            if self.road_network.graph.has_edge(edge.source, edge.target):
+                attrs = self.road_network.graph[edge.source][edge.target]
+                edge.is_closed = bool(attrs.get("is_closed", False))
+                edge.status = "closed" if edge.is_closed else "open"
 
     def get_world_state(self) -> WorldStateResponse:
         pending = sum(1 for inc in self.incidents if inc.status == "pending")
         dispatched_inc = sum(1 for inc in self.incidents if inc.status == "dispatched")
         available_res = sum(1 for res in self.responders if res.status == "available")
         dispatched_res = sum(1 for res in self.responders if res.status == "dispatched")
+        offline_res = sum(1 for res in self.responders if res.status == "offline")
+        active_routes = {
+            res.id: list(res.route)
+            for res in self.responders
+            if res.assigned_incident_id is not None and res.route
+        }
         return WorldStateResponse(
             city_name=self.city_name,
             nodes=self.nodes,
             edges=self.edges,
             incidents=self.incidents,
             responders=self.responders,
+            active_routes=active_routes,
             summary=WorldSummary(
                 total_incidents=len(self.incidents),
                 pending_incidents=pending,
@@ -168,20 +222,12 @@ class WorldStateStore:
                 total_responders=len(self.responders),
                 available_responders=available_res,
                 dispatched_responders=dispatched_res,
+                offline_responders=offline_res,
             ),
         )
 
     def _compute_route(self, source: str, target: str) -> Optional[tuple[float, float, list[str]]]:
-        if source == target:
-            return 0.0, 0.0, [source]
-        try:
-            route = nx.shortest_path(self.graph, source=source, target=target, weight="travel_time_min")
-        except (nx.NetworkXNoPath, nx.NodeNotFound):
-            return None
-
-        travel_time = sum(self.graph[u][v]["travel_time_min"] for u, v in zip(route, route[1:]))
-        distance = sum(self.graph[u][v]["distance_km"] for u, v in zip(route, route[1:]))
-        return round(travel_time, 2), round(distance, 2), route
+        return self.road_network.shortest_route_with_distance(source, target)
 
     def run_baseline_dispatch(self) -> DispatchResponse:
         """Assign nearest suitable available responder to each pending incident without double-booking."""
@@ -234,6 +280,7 @@ class WorldStateStore:
             booked_responder_ids.add(chosen.id)
             chosen.status = "dispatched"
             chosen.assigned_incident_id = incident.id
+            chosen.route = list(route)
 
             incident.status = "dispatched"
             incident.assigned_responder_id = chosen.id
@@ -262,6 +309,102 @@ class WorldStateStore:
             world_state=self.get_world_state(),
         )
 
+    def close_road(self, req: CloseRoadRequest) -> ResqAiDispatchResponse:
+        """Toggle is_closed on a road segment and trigger RESQ-AI re-planning for affected units."""
+        attrs = self.road_network.set_edge_closed(
+            source=req.source,
+            target=req.target,
+            road_name=req.road_name,
+            is_closed=req.is_closed,
+        )
+        if attrs is None:
+            raise HTTPException(status_code=404, detail="Road segment not found")
+
+        self._sync_edges_from_graph()
+        toggled_pair = {attrs["source"], attrs["target"]}
+        incidents_by_id = {inc.id: inc for inc in self.incidents}
+
+        for responder in self.responders:
+            if responder.status != "dispatched" or responder.assigned_incident_id is None:
+                continue
+            route = responder.route
+            uses_toggled_edge = any(
+                {u, v} == toggled_pair for u, v in zip(route, route[1:])
+            )
+            inc = incidents_by_id.get(responder.assigned_incident_id)
+            if inc is None:
+                continue
+            current_route = self._compute_route(responder.node_id, inc.node_id)
+            if uses_toggled_edge or current_route is None:
+                responder.status = "available"
+                responder.assigned_incident_id = None
+                responder.route = []
+                inc.status = "pending"
+                inc.assigned_responder_id = None
+                inc.eta_minutes = None
+
+        return self.run_resq_ai_dispatch()
+
+    def spawn_incident(self, req: SpawnIncidentRequest) -> ResqAiDispatchResponse:
+        """Insert a new active incident and trigger RESQ-AI dispatch/re-optimization."""
+        if req.node_id not in self.road_network.graph:
+            raise HTTPException(status_code=404, detail=f"Node '{req.node_id}' not found")
+
+        existing_ids = {inc.id for inc in self.incidents}
+        inc_id = req.id
+        if not inc_id:
+            idx = len(self.incidents) + 1
+            while f"INC-{idx:03d}" in existing_ids:
+                idx += 1
+            inc_id = f"INC-{idx:03d}"
+
+        required_unit_type = req.required_unit_type or UNIT_TYPE_BY_INCIDENT_TYPE.get(
+            req.type.lower(), "ambulance"
+        )
+        reported_at = req.reported_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        new_incident = Incident(
+            id=inc_id,
+            title=req.title,
+            type=req.type,
+            severity=req.severity,
+            node_id=req.node_id,
+            required_unit_type=required_unit_type,
+            status="pending",
+            assigned_responder_id=None,
+            eta_minutes=None,
+            reported_at=reported_at,
+        )
+        self.incidents.append(new_incident)
+        return self.run_resq_ai_dispatch()
+
+    def fail_unit(self, req: FailUnitRequest) -> ResqAiDispatchResponse:
+        """Set a responder status to 'offline' and reassign its active incident."""
+        target_res: Optional[Responder] = None
+        for res in self.responders:
+            if req.responder_id and res.id == req.responder_id:
+                target_res = res
+                break
+            if req.callsign and res.callsign.lower() == req.callsign.lower():
+                target_res = res
+                break
+
+        if target_res is None:
+            raise HTTPException(status_code=404, detail="Responder not found")
+
+        if target_res.assigned_incident_id is not None:
+            for inc in self.incidents:
+                if inc.id == target_res.assigned_incident_id:
+                    inc.status = "pending"
+                    inc.assigned_responder_id = None
+                    inc.eta_minutes = None
+                    break
+
+        target_res.status = "offline"
+        target_res.assigned_incident_id = None
+        target_res.route = []
+        return self.run_resq_ai_dispatch()
+
     def run_resq_ai_dispatch(self) -> ResqAiDispatchResponse:
         """Run multi-agent Contract Net Protocol bidding + SciPy global optimization."""
         coordinator = DispatchCoordinator()
@@ -281,6 +424,7 @@ class WorldStateStore:
 
             responder.status = "dispatched"
             responder.assigned_incident_id = incident.id
+            responder.route = list(bid.route)
 
             incident.status = "dispatched"
             incident.assigned_responder_id = responder.id
@@ -310,6 +454,102 @@ class WorldStateStore:
             bid_log=result.bid_log,
             world_state=self.get_world_state(),
         )
+
+    def close_road(self, req: CloseRoadRequest) -> ResqAiDispatchResponse:
+        """Toggle is_closed on a road segment and trigger RESQ-AI re-planning for affected units."""
+        attrs = self.road_network.set_edge_closed(
+            source=req.source,
+            target=req.target,
+            road_name=req.road_name,
+            is_closed=req.is_closed,
+        )
+        if attrs is None:
+            raise HTTPException(status_code=404, detail="Road segment not found")
+
+        self._sync_edges_from_graph()
+        toggled_pair = {attrs["source"], attrs["target"]}
+        incidents_by_id = {inc.id: inc for inc in self.incidents}
+
+        for responder in self.responders:
+            if responder.status != "dispatched" or responder.assigned_incident_id is None:
+                continue
+            route = responder.route
+            uses_toggled_edge = any(
+                {u, v} == toggled_pair for u, v in zip(route, route[1:])
+            )
+            inc = incidents_by_id.get(responder.assigned_incident_id)
+            if inc is None:
+                continue
+            current_route = self._compute_route(responder.node_id, inc.node_id)
+            if uses_toggled_edge or current_route is None:
+                responder.status = "available"
+                responder.assigned_incident_id = None
+                responder.route = []
+                inc.status = "pending"
+                inc.assigned_responder_id = None
+                inc.eta_minutes = None
+
+        return self.run_resq_ai_dispatch()
+
+    def spawn_incident(self, req: SpawnIncidentRequest) -> ResqAiDispatchResponse:
+        """Insert a new active incident and trigger RESQ-AI dispatch/re-optimization."""
+        if req.node_id not in self.road_network.graph:
+            raise HTTPException(status_code=404, detail=f"Node '{req.node_id}' not found")
+
+        existing_ids = {inc.id for inc in self.incidents}
+        inc_id = req.id
+        if not inc_id:
+            idx = len(self.incidents) + 1
+            while f"INC-{idx:03d}" in existing_ids:
+                idx += 1
+            inc_id = f"INC-{idx:03d}"
+
+        required_unit_type = req.required_unit_type or UNIT_TYPE_BY_INCIDENT_TYPE.get(
+            req.type.lower(), "ambulance"
+        )
+        reported_at = req.reported_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        new_incident = Incident(
+            id=inc_id,
+            title=req.title,
+            type=req.type,
+            severity=req.severity,
+            node_id=req.node_id,
+            required_unit_type=required_unit_type,
+            status="pending",
+            assigned_responder_id=None,
+            eta_minutes=None,
+            reported_at=reported_at,
+        )
+        self.incidents.append(new_incident)
+        return self.run_resq_ai_dispatch()
+
+    def fail_unit(self, req: FailUnitRequest) -> ResqAiDispatchResponse:
+        """Set a responder status to 'offline' and reassign its active incident."""
+        target_res: Optional[Responder] = None
+        for res in self.responders:
+            if req.responder_id and res.id == req.responder_id:
+                target_res = res
+                break
+            if req.callsign and res.callsign.lower() == req.callsign.lower():
+                target_res = res
+                break
+
+        if target_res is None:
+            raise HTTPException(status_code=404, detail="Responder not found")
+
+        if target_res.assigned_incident_id is not None:
+            for inc in self.incidents:
+                if inc.id == target_res.assigned_incident_id:
+                    inc.status = "pending"
+                    inc.assigned_responder_id = None
+                    inc.eta_minutes = None
+                    break
+
+        target_res.status = "offline"
+        target_res.assigned_incident_id = None
+        target_res.route = []
+        return self.run_resq_ai_dispatch()
 
 
 store = WorldStateStore()
@@ -353,3 +593,18 @@ def reset_world_state() -> WorldStateResponse:
 def reset_simulation() -> WorldStateResponse:
     store.reset()
     return store.get_world_state()
+
+
+@app.post("/api/chaos/close-road", response_model=ResqAiDispatchResponse)
+def chaos_close_road(req: CloseRoadRequest) -> ResqAiDispatchResponse:
+    return store.close_road(req)
+
+
+@app.post("/api/chaos/spawn-incident", response_model=ResqAiDispatchResponse)
+def chaos_spawn_incident(req: SpawnIncidentRequest) -> ResqAiDispatchResponse:
+    return store.spawn_incident(req)
+
+
+@app.post("/api/chaos/fail-unit", response_model=ResqAiDispatchResponse)
+def chaos_fail_unit(req: FailUnitRequest) -> ResqAiDispatchResponse:
+    return store.fail_unit(req)
