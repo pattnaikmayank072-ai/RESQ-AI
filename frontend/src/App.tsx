@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { BrowserRouter, Route, Routes } from 'react-router'
 import {
   Activity,
   AlertTriangle,
@@ -7,16 +8,15 @@ import {
   Cpu,
   GitCompareArrows,
   MapPin,
-  Play,
-  Radio,
-  RefreshCw,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
   Truck,
 } from 'lucide-react'
 import { ChaosControls } from './components/ChaosControls'
 import { CityMap } from './components/CityMap'
+import { Layout } from './components/Layout'
+import { AnalyticsPage } from './pages/AnalyticsPage'
+import { FleetPage } from './pages/FleetPage'
+import { IncidentsPage } from './pages/IncidentsPage'
+import { SosPage } from './pages/SosPage'
 import type {
   CoordinatorBidLogEntry,
   DecisionExplanation,
@@ -231,79 +231,22 @@ export function App() {
   }, [baselineMetrics, resqAiMetrics])
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
-              <ShieldAlert className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight text-white">
-                RESQ-AI Command Center
-              </h1>
-              <p className="text-xs text-slate-400">
-                {worldState
-                  ? `${worldState.city_name} · ${worldState.nodes.length}-Node Grid · Contract Net + SciPy Optimization`
-                  : 'Connecting to city grid...'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
-                error
-                  ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
-                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-              }`}
-            >
-              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-              {error ? 'Backend Offline' : 'API Connected'}
-            </span>
-
-            <button
-              type="button"
-              onClick={handleResetScenario}
-              disabled={loading || dispatching}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              Reset Scenario
-            </button>
-
-            <button
-              type="button"
-              onClick={handleRunBaselineDispatch}
-              disabled={loading || dispatching || (worldState?.summary.pending_incidents ?? 0) === 0}
-              className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3.5 py-1.5 text-sm font-semibold text-sky-300 transition hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {dispatching ? (
-                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Play className="h-4 w-4" aria-hidden="true" />
-              )}
-              Run Baseline Dispatch
-            </button>
-
-            <button
-              type="button"
-              onClick={handleRunResqAiDispatch}
-              disabled={loading || dispatching || (worldState?.summary.pending_incidents ?? 0) === 0}
-              className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {dispatching ? (
-                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-              )}
-              Run RESQ-AI Dispatch
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+    <BrowserRouter>
+      <Layout
+        apiConnected={!error}
+        loading={loading}
+        dispatching={dispatching}
+        fleetCount={worldState?.summary.total_responders ?? 0}
+        incidentCount={worldState?.summary.total_incidents ?? 0}
+        onReset={handleResetScenario}
+        onRunBaseline={handleRunBaselineDispatch}
+        onRunResqAi={handleRunResqAiDispatch}
+      >
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <div className="mx-auto max-w-7xl space-y-6">
         {error && (
           <div
             role="alert"
@@ -883,8 +826,37 @@ export function App() {
             </div>
           </section>
         )}
-      </main>
-    </div>
+              </div>
+            }
+          />
+          <Route
+            path="/fleet"
+            element={<FleetPage responders={worldState?.responders ?? []} nodesById={nodesById} />}
+          />
+          <Route
+            path="/incidents"
+            element={
+              <IncidentsPage
+                incidents={worldState?.incidents ?? []}
+                nodesById={nodesById}
+                respondersById={respondersById}
+              />
+            }
+          />
+          <Route path="/analytics" element={<AnalyticsPage apiBaseUrl={API_BASE_URL} />} />
+          <Route
+            path="/sos"
+            element={
+              <SosPage
+                apiBaseUrl={API_BASE_URL}
+                nodes={worldState?.nodes ?? []}
+                onDispatchSuccess={handleChaosSuccess}
+              />
+            }
+          />
+        </Routes>
+      </Layout>
+    </BrowserRouter>
   )
 }
 
