@@ -9,6 +9,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from optimization.coordinator import (
+    CoordinatorBidLogEntry,
+    DecisionExplanation,
+    DispatchCoordinator,
+)
+
 DATA_DIR = Path(__file__).resolve().parent / "data"
 
 SEVERITY_PRIORITY = {
@@ -92,7 +98,14 @@ class DispatchAssignment(BaseModel):
 class DispatchResponse(BaseModel):
     assignments: list[DispatchAssignment]
     unassigned_incident_ids: list[str]
+    total_travel_cost: float = 0.0
     world_state: WorldStateResponse
+
+
+class ResqAiDispatchResponse(DispatchResponse):
+    conflicts_resolved: int = 0
+    decision_explanations: list[DecisionExplanation] = []
+    bid_log: list[CoordinatorBidLogEntry] = []
 
 
 class WorldStateStore:
@@ -241,9 +254,60 @@ class WorldStateStore:
                 )
             )
 
+        total_travel_cost = round(sum(a.travel_time_min for a in assignments), 2)
         return DispatchResponse(
             assignments=assignments,
             unassigned_incident_ids=unassigned_ids,
+            total_travel_cost=total_travel_cost,
+            world_state=self.get_world_state(),
+        )
+
+    def run_resq_ai_dispatch(self) -> ResqAiDispatchResponse:
+        """Run multi-agent Contract Net Protocol bidding + SciPy global optimization."""
+        coordinator = DispatchCoordinator()
+        result = coordinator.coordinate(
+            incidents=self.incidents,
+            responders=self.responders,
+            route_fn=self._compute_route,
+        )
+
+        incidents_by_id = {inc.id: inc for inc in self.incidents}
+        responders_by_id = {res.id: res for res in self.responders}
+        assignments: list[DispatchAssignment] = []
+
+        for bid in result.winning_bids:
+            incident = incidents_by_id[bid.incident_id]
+            responder = responders_by_id[bid.unit_id]
+
+            responder.status = "dispatched"
+            responder.assigned_incident_id = incident.id
+
+            incident.status = "dispatched"
+            incident.assigned_responder_id = responder.id
+            incident.eta_minutes = bid.travel_time_min
+
+            assignments.append(
+                DispatchAssignment(
+                    incident_id=incident.id,
+                    incident_title=incident.title,
+                    responder_id=responder.id,
+                    responder_callsign=responder.callsign,
+                    unit_type=responder.unit_type,
+                    from_node=responder.node_id,
+                    to_node=incident.node_id,
+                    travel_time_min=bid.travel_time_min,
+                    distance_km=bid.distance_km,
+                    route=bid.route,
+                )
+            )
+
+        return ResqAiDispatchResponse(
+            assignments=assignments,
+            unassigned_incident_ids=result.unassigned_incident_ids,
+            total_travel_cost=result.total_travel_cost,
+            conflicts_resolved=result.conflicts_resolved,
+            decision_explanations=result.decision_explanations,
+            bid_log=result.bid_log,
             world_state=self.get_world_state(),
         )
 
@@ -274,7 +338,18 @@ def dispatch_baseline() -> DispatchResponse:
     return store.run_baseline_dispatch()
 
 
+@app.post("/api/dispatch/resq-ai", response_model=ResqAiDispatchResponse)
+def dispatch_resq_ai() -> ResqAiDispatchResponse:
+    return store.run_resq_ai_dispatch()
+
+
 @app.post("/api/reset", response_model=WorldStateResponse)
 def reset_world_state() -> WorldStateResponse:
+    store.reset()
+    return store.get_world_state()
+
+
+@app.post("/api/simulation/reset", response_model=WorldStateResponse)
+def reset_simulation() -> WorldStateResponse:
     store.reset()
     return store.get_world_state()
