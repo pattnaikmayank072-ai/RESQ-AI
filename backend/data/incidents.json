@@ -1,0 +1,74 @@
+[
+  {
+    "id": "INC-001",
+    "title": "Cardiac Arrest at Lecture Hall",
+    "type": "medical",
+    "severity": "critical",
+    "node_id": "N8",
+    "required_unit_type": "ambulance",
+    "status": "pending",
+    "assigned_responder_id": null,
+    "eta_minutes": null,
+    "reported_at": "2026-12-13T20:45:00Z"
+  },
+  {
+    "id": "INC-002",
+    "title": "Warehouse Electrical Fire",
+    "type": "fire",
+    "severity": "high",
+    "node_id": "N6",
+    "required_unit_type": "fire_truck",
+    "status": "pending",
+    "assigned_responder_id": null,
+    "eta_minutes": null,
+    "reported_at": "2026-12-13T20:47:00Z"
+  },
+  {
+    "id": "INC-003",
+    "title": "Multi-Vehicle Collision",
+    "type": "medical",
+    "severity": "high",
+    "node_id": "N1",
+    "required_unit_type": "ambulance",
+    "status": "pending",
+    "assigned_responder_id": null,
+    "eta_minutes": null,
+    "reported_at": "2026-12-13T20:49:00Z"
+  },
+  {
+    "id": "INC-004",
+    "title": "Perimeter Security Breach",
+    "type": "police",
+    "severity": "medium",
+    "node_id": "N10",
+    "required_unit_type": "police_unit",
+    "status": "pending",
+    "assigned_responder_id": null,
+    "eta_minutes": null,
+    "reported_at": "2026-12-13T20:51:00Z"
+  },
+  {
+    "id": "INC-005",
+    "title": "Flash Flood Stranded Motorists",
+    "type": "rescue",
+    "severity": "critical",
+    "node_id": "N4",
+    "required_unit_type": "rescue_unit",
+    "status": "pending",
+    "assigned_responder_id": null,
+    "eta_minutes": null,
+    "reported_at": "2026-12-13T20:53:00Z"
+  },
+  {
+    "id": "INC-006",
+    "title": "Commercial Kitchen Blaze",
+    "type": "fire",
+    "severity": "medium",
+    "node_id": "N9",
+    "required_unit_type": "fire_truck",
+    "status": "pending",
+    "assigned_responder_id": null,
+    "eta_minutes": null,
+    "reported_at": "2026-12-13T20:55:00Z"
+  }
+]

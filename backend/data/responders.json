@@ -1,0 +1,66 @@
+[
+  {
+    "id": "RES-01",
+    "callsign": "AMB-101",
+    "unit_type": "ambulance",
+    "node_id": "N7",
+    "status": "available",
+    "assigned_incident_id": null
+  },
+  {
+    "id": "RES-02",
+    "callsign": "AMB-102",
+    "unit_type": "ambulance",
+    "node_id": "N5",
+    "status": "available",
+    "assigned_incident_id": null
+  },
+  {
+    "id": "RES-03",
+    "callsign": "AMB-103",
+    "unit_type": "ambulance",
+    "node_id": "N2",
+    "status": "available",
+    "assigned_incident_id": null
+  },
+  {
+    "id": "RES-04",
+    "callsign": "ENG-201",
+    "unit_type": "fire_truck",
+    "node_id": "N3",
+    "status": "available",
+    "assigned_incident_id": null
+  },
+  {
+    "id": "RES-05",
+    "callsign": "ENG-202",
+    "unit_type": "fire_truck",
+    "node_id": "N5",
+    "status": "available",
+    "assigned_incident_id": null
+  },
+  {
+    "id": "RES-06",
+    "callsign": "POL-301",
+    "unit_type": "police_unit",
+    "node_id": "N2",
+    "status": "available",
+    "assigned_incident_id": null
+  },
+  {
+    "id": "RES-07",
+    "callsign": "POL-302",
+    "unit_type": "police_unit",
+    "node_id": "N4",
+    "status": "available",
+    "assigned_incident_id": null
+  },
+  {
+    "id": "RES-08",
+    "callsign": "SQD-401",
+    "unit_type": "rescue_unit",
+    "node_id": "N1",
+    "status": "available",
+    "assigned_incident_id": null
+  }
+]
