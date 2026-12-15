@@ -1,100 +1,68 @@
-import type { ReactNode } from 'react'
-import { NavLink } from 'react-router'
+import { NavLink, Outlet, useLocation } from 'react-router'
 import {
   Activity,
-  AlertTriangle,
   BarChart3,
   Cpu,
+  Globe,
+  LogOut,
+  Map as MapIcon,
   Play,
   Radio,
   RotateCcw,
   Sparkles,
   Truck,
 } from 'lucide-react'
+import { ResqLogo } from './ResqLogo'
+import type { AuthSession } from '../types/dispatch'
+
+export type AppLanguage = 'en' | 'or' | 'hi'
 
 interface LayoutProps {
-  children: ReactNode
   apiConnected: boolean
   loading: boolean
   dispatching: boolean
   fleetCount: number
   incidentCount: number
+  session: AuthSession
+  language: AppLanguage
+  onChangeLanguage: (lang: AppLanguage) => void
+  onLogout: () => void
   onReset: () => void
   onRunBaseline: () => void
   onRunResqAi: () => void
 }
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Command Center', icon: Activity, end: true },
+  { to: '/dashboard', label: 'Command Overview', icon: Activity, badgeKey: 'incidents' as const },
+  { to: '/map', label: 'Tactical Map', icon: MapIcon },
   { to: '/fleet', label: 'Fleet Telemetry', icon: Truck, badgeKey: 'fleet' as const },
-  { to: '/incidents', label: 'Incident Triage', icon: AlertTriangle, badgeKey: 'incidents' as const },
   { to: '/analytics', label: '100-Crisis Benchmark', icon: BarChart3 },
-  { to: '/sos', label: 'Citizen SOS Portal', icon: Radio },
+  { to: '/sos', label: 'Citizen SOS & Copilot', icon: Radio },
 ]
 
 export function Layout({
-  children,
   apiConnected,
   loading,
   dispatching,
   fleetCount,
   incidentCount,
+  session,
+  language,
+  onChangeLanguage,
+  onLogout,
   onReset,
   onRunBaseline,
   onRunResqAi,
 }: LayoutProps) {
+  const location = useLocation()
+  const isMapRoute = location.pathname === '/map'
+
   return (
     <div className="flex min-h-screen bg-slate-950 text-slate-100">
       {/* Left Sidebar */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-900/95">
-        <div className="flex items-center gap-3 border-b border-slate-800/80 px-5 py-4">
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-950/90 ring-1 ring-emerald-500/30 shadow-[0_0_18px_rgba(16,185,129,0.22)]">
-            <svg
-              viewBox="0 0 36 36"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              className="h-7 w-7"
-              aria-label="RESQ-AI Logo"
-            >
-              <defs>
-                <linearGradient id="resqShieldGrad" x1="4" y1="3" x2="32" y2="33" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#10b981" />
-                  <stop offset="55%" stopColor="#06b6d4" />
-                  <stop offset="100%" stopColor="#38bdf8" />
-                </linearGradient>
-                <filter id="resqGlow" x="-20%" y="-20%" width="140%" height="140%">
-                  <feGaussianBlur stdDeviation="1.2" result="blur" />
-                  <feMerge>
-                    <feMergeNode in="blur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
-              <path
-                d="M18 3L5.5 8.2V17.4C5.5 25.1 10.8 31.3 18 33.5C25.2 31.3 30.5 25.1 30.5 17.4V8.2L18 3Z"
-                fill="#0f172a"
-                stroke="url(#resqShieldGrad)"
-                strokeWidth="2"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M8.5 18.5H12.5L14.8 13.5L17.8 23.5L20.5 16L22.3 18.5H27.5"
-                stroke="url(#resqShieldGrad)"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                filter="url(#resqGlow)"
-              />
-            </svg>
-          </div>
-          <div>
-            <div className="bg-gradient-to-r from-emerald-300 via-cyan-300 to-sky-300 bg-clip-text text-sm font-extrabold tracking-wider text-transparent">
-              RESQ-AI
-            </div>
-            <div className="text-[10px] font-semibold tracking-wider text-slate-400">
-              CHAKRAVYUH 2.0 • BHUBANESWAR
-            </div>
-          </div>
+      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-900/80 backdrop-blur-md">
+        <div className="border-b border-slate-800/80 px-5 py-4">
+          <ResqLogo size="md" />
         </div>
 
         <nav className="flex-1 space-y-1.5 px-3 py-4">
@@ -111,7 +79,6 @@ export function Layout({
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.end}
                 className={({ isActive }) =>
                   `group flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-all ${
                     isActive
@@ -140,14 +107,24 @@ export function Layout({
           })}
         </nav>
 
-        <div className="border-t border-slate-800/80 p-4">
+        <div className="space-y-3 border-t border-slate-800/80 p-4">
+          <div className="rounded-lg bg-slate-950/70 p-3 ring-1 ring-slate-800">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-300">
+              <span className="truncate font-semibold text-white">{session.user.name}</span>
+              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-300">
+                {session.user.role}
+              </span>
+            </div>
+            <div className="mt-1 truncate text-[11px] text-slate-400">{session.user.email}</div>
+          </div>
+
           <div className="rounded-lg bg-slate-950/70 p-3 ring-1 ring-slate-800">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
               <Cpu className="h-3.5 w-3.5 text-cyan-400" />
               <span>Multi-Agent Coordinator</span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-              Real-time auction dispatch &amp; congestion-aware routing active.
+              Contract Net auctioning, NetworkX rerouting &amp; ML escalation scoring active.
             </p>
           </div>
         </div>
@@ -156,7 +133,7 @@ export function Layout({
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Persistent Top Header Bar */}
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/90 px-6 py-3 backdrop-blur">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/90 px-6 py-3 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <span
               className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${
@@ -175,6 +152,27 @@ export function Layout({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {/* Language Switcher */}
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200">
+              <Globe className="h-3.5 w-3.5 text-cyan-400" />
+              <select
+                aria-label="Select Language"
+                value={language}
+                onChange={(e) => onChangeLanguage(e.target.value as AppLanguage)}
+                className="bg-transparent text-xs font-medium text-slate-100 focus:outline-none"
+              >
+                <option value="en" className="bg-slate-900">
+                  English
+                </option>
+                <option value="or" className="bg-slate-900">
+                  ଓଡ଼ିଆ Odia
+                </option>
+                <option value="hi" className="bg-slate-900">
+                  हिन्दी Hindi
+                </option>
+              </select>
+            </div>
+
             <button
               type="button"
               onClick={onReset}
@@ -199,15 +197,26 @@ export function Layout({
               type="button"
               onClick={onRunResqAi}
               disabled={loading || dispatching}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 shadow-[0_0_15px_rgba(34,211,238,0.3)] transition hover:bg-cyan-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 shadow-[0_0_15px_rgba(34,211,238,0.3)] transition hover:brightness-110 disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
               Run RESQ-AI Dispatch
             </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-rose-500/50 hover:text-rose-300"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Logout
+            </button>
           </div>
         </header>
 
-        <main className="flex-1 p-6">{children}</main>
+        <main className={isMapRoute ? 'flex-1 p-3' : 'flex-1 p-6'}>
+          <Outlet />
+        </main>
       </div>
     </div>
   )

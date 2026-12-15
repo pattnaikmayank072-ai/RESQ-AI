@@ -27,6 +27,7 @@ export interface Incident {
   assigned_responder_id: string | null
   eta_minutes: number | null
   reported_at: string
+  escalation_risk?: number
 }
 
 export interface Responder {
@@ -118,4 +119,60 @@ export interface ResqAiDispatchResponse extends DispatchResponse {
   conflicts_resolved: number
   decision_explanations: DecisionExplanation[]
   bid_log: CoordinatorBidLogEntry[]
+}
+
+export type UserRole = 'dispatcher' | 'responder' | 'citizen'
+
+export interface AuthSession {
+  token: string
+  user: {
+    name: string
+    email: string
+    role: UserRole
+  }
+}
+
+export interface BenchmarkBatchPoint {
+  batch: string
+  baseline_min: number
+  resq_min: number
+  conflicts_avoided: number
+}
+
+export interface BenchmarkResponse {
+  total_scenarios: number
+  win_rate: number
+  avg_time_saved_min: number
+  total_conflicts_avoided: number
+  series: BenchmarkBatchPoint[]
+}
+
+export interface RagCitedSection {
+  id: string
+  authority: string
+  section_code: string
+  title: string
+  relevance: number
+}
+
+export interface RagQueryResponse {
+  answer: string
+  sop_steps: string[]
+  cited_sections: RagCitedSection[]
+  closed_roads_considered: string[]
+  mode: string
+}
+
+export interface ParsedSosFields {
+  title: string
+  type: string
+  severity: string
+  node_id: string
+  multi_agency: boolean
+}
+
+export interface ParseSosResponse {
+  parsed: ParsedSosFields
+  mode: string
+  dispatch: ResqAiDispatchResponse
 }

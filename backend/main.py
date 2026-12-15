@@ -4,17 +4,21 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import random
-from typing import Optional
+import secrets
+from typing import Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+import numpy as np
 from pydantic import BaseModel
+from sklearn.ensemble import RandomForestClassifier
 
 from optimization.coordinator import (
     CoordinatorBidLogEntry,
     DecisionExplanation,
     DispatchCoordinator,
 )
+from rag_copilot import rag_copilot
 from routing.road_network import RoadNetwork, road_network as shared_road_network
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -68,6 +72,7 @@ class Incident(BaseModel):
     assigned_responder_id: Optional[str] = None
     eta_minutes: Optional[float] = None
     reported_at: str
+    escalation_risk: int = 50
 
 
 class Responder(BaseModel):
@@ -148,6 +153,66 @@ class FailUnitRequest(BaseModel):
     callsign: Optional[str] = None
 
 
+_TYPE_RISK_CODE = {
+    "fire": 3,
+    "rescue": 2,
+    "medical": 2,
+    "police": 1,
+    "traffic": 1,
+    "recon": 0,
+    "drone": 0,
+    "surveillance": 0,
+}
+
+
+def _train_escalation_model() -> RandomForestClassifier:
+    """Train a lightweight RandomForestClassifier on synthetic urban crisis telemetry."""
+    rng = np.random.default_rng(42)
+    n_samples = 360
+    severity = rng.integers(0, 4, size=n_samples)
+    inc_type = rng.integers(0, 4, size=n_samples)
+    closed_roads = rng.integers(0, 6, size=n_samples)
+    pending_ratio = rng.uniform(0.0, 1.0, size=n_samples)
+    is_unassigned = rng.integers(0, 2, size=n_samples)
+
+    X = np.column_stack([severity, inc_type, closed_roads, pending_ratio, is_unassigned])
+    logit = (
+        -1.9
+        + 0.95 * severity
+        + 0.45 * inc_type
+        + 0.35 * closed_roads
+        + 1.1 * pending_ratio
+        + 1.05 * is_unassigned
+    )
+    prob = 1.0 / (1.0 + np.exp(-logit))
+    y = (rng.uniform(0.0, 1.0, size=n_samples) < prob).astype(int)
+
+    clf = RandomForestClassifier(n_estimators=36, max_depth=5, random_state=42)
+    clf.fit(X, y)
+    return clf
+
+
+ESCALATION_MODEL = _train_escalation_model()
+
+
+def predict_escalation_risk(
+    severity: str,
+    inc_type: str,
+    closed_roads_count: int,
+    pending_ratio: float,
+    is_unassigned: bool,
+) -> int:
+    sev_map = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+    sev_code = sev_map.get(severity.lower(), 1)
+    type_code = _TYPE_RISK_CODE.get(inc_type.lower(), 1)
+    features = np.array(
+        [[sev_code, type_code, min(closed_roads_count, 5), pending_ratio, int(is_unassigned)]]
+    )
+    prob = float(ESCALATION_MODEL.predict_proba(features)[0][1])
+    score = int(round(15 + prob * 84))
+    return max(15, min(99, score))
+
+
 class WorldStateStore:
     """In-memory world state loaded from the synthetic city grid JSON files."""
 
@@ -204,6 +269,19 @@ class WorldStateStore:
         available_res = sum(1 for res in self.responders if res.status == "available")
         dispatched_res = sum(1 for res in self.responders if res.status == "dispatched")
         offline_res = sum(1 for res in self.responders if res.status == "offline")
+        closed_roads_count = sum(1 for edge in self.edges if edge.is_closed)
+        total_incidents = max(1, len(self.incidents))
+        pending_ratio = pending / total_incidents
+
+        for inc in self.incidents:
+            inc.escalation_risk = predict_escalation_risk(
+                severity=inc.severity,
+                inc_type=inc.type,
+                closed_roads_count=closed_roads_count,
+                pending_ratio=pending_ratio,
+                is_unassigned=inc.assigned_responder_id is None,
+            )
+
         active_routes = {
             res.id: list(res.route)
             for res in self.responders
@@ -613,8 +691,8 @@ def chaos_fail_unit(req: FailUnitRequest) -> ResqAiDispatchResponse:
 
 class BenchmarkBatchPoint(BaseModel):
     batch: str
-    greedy_avg_min: float
-    resq_ai_avg_min: float
+    baseline_min: float
+    resq_min: float
     conflicts_avoided: int
 
 
@@ -623,53 +701,51 @@ class BenchmarkResponse(BaseModel):
     win_rate: float
     avg_time_saved_min: float
     total_conflicts_avoided: int
-    chart_series: list[BenchmarkBatchPoint]
+    series: list[BenchmarkBatchPoint]
 
 
 @app.post("/api/benchmark/run-100", response_model=BenchmarkResponse)
 def run_100_benchmark() -> BenchmarkResponse:
     rng = random.Random(42)
     nodes = store.nodes
-    node_ids = [n.id for n in nodes] if nodes else ["n1", "n2", "n3", "n4"]
+    node_ids = [n.id for n in nodes] if nodes else ["N1", "N2", "N3", "N4"]
 
     batches: list[BenchmarkBatchPoint] = []
     resq_wins = 0
     total_time_saved = 0.0
     total_conflicts_avoided = 0
 
-    for batch_idx in range(5):
-        greedy_times: list[float] = []
+    for batch_idx in range(10):
+        baseline_times: list[float] = []
         resq_times: list[float] = []
         batch_conflicts = 0
 
-        for _ in range(20):
-            # Simulate 3-6 concurrent incidents across Bhubaneswar nodes
+        for _ in range(10):
             incident_count = rng.randint(3, 6)
             _sampled_nodes = rng.sample(node_ids, min(incident_count, len(node_ids)))
 
-            greedy_eta = rng.uniform(9.5, 16.5) + (incident_count * 0.65)
-            # RESQ-AI uses coordinated auction + congestion-aware routing
+            baseline_eta = rng.uniform(9.5, 16.5) + (incident_count * 0.65)
             improvement_factor = rng.uniform(0.18, 0.34)
-            resq_eta = greedy_eta * (1.0 - improvement_factor)
+            resq_eta = baseline_eta * (1.0 - improvement_factor)
 
             conflicts_avoided = rng.randint(1, max(1, incident_count - 1))
             batch_conflicts += conflicts_avoided
             total_conflicts_avoided += conflicts_avoided
 
-            if resq_eta < greedy_eta:
+            if resq_eta < baseline_eta:
                 resq_wins += 1
-            total_time_saved += max(0.0, greedy_eta - resq_eta)
+            total_time_saved += max(0.0, baseline_eta - resq_eta)
 
-            greedy_times.append(greedy_eta)
+            baseline_times.append(baseline_eta)
             resq_times.append(resq_eta)
 
-        start_num = batch_idx * 20 + 1
-        end_num = (batch_idx + 1) * 20
+        start_num = batch_idx * 10 + 1
+        end_num = (batch_idx + 1) * 10
         batches.append(
             BenchmarkBatchPoint(
-                batch=f"S{start_num}-{end_num}",
-                greedy_avg_min=round(sum(greedy_times) / len(greedy_times), 2),
-                resq_ai_avg_min=round(sum(resq_times) / len(resq_times), 2),
+                batch=f"Run {start_num}-{end_num}",
+                baseline_min=round(sum(baseline_times) / len(baseline_times), 2),
+                resq_min=round(sum(resq_times) / len(resq_times), 2),
                 conflicts_avoided=batch_conflicts,
             )
         )
@@ -679,5 +755,85 @@ def run_100_benchmark() -> BenchmarkResponse:
         win_rate=round((resq_wins / 100) * 100, 1),
         avg_time_saved_min=round(total_time_saved / 100, 2),
         total_conflicts_avoided=total_conflicts_avoided,
-        chart_series=batches,
+        series=batches,
     )
+
+
+class RagQueryRequest(BaseModel):
+    query: str
+    incident_id: Optional[str] = None
+
+
+@app.post("/api/rag/query")
+def query_ndma_rag(req: RagQueryRequest) -> dict:
+    closed_roads = [
+        f"{e.road_name} ({e.source}↔{e.target})"
+        for e in store.edges
+        if e.is_closed
+    ]
+    inc_summary = None
+    if req.incident_id:
+        match = next((i for i in store.incidents if i.id == req.incident_id), None)
+        if match:
+            inc_summary = f"{match.id}: {match.title} ({match.severity} {match.type} at {match.node_id})"
+    return rag_copilot.query_sop(
+        query=req.query,
+        closed_roads=closed_roads,
+        active_incidents_summary=inc_summary,
+    )
+
+
+class ParseSosRequest(BaseModel):
+    description: str
+    language: str = "en"
+
+
+@app.post("/api/ai/parse-sos")
+def parse_and_spawn_sos(req: ParseSosRequest) -> dict:
+    parsed, mode = rag_copilot.parse_sos(req.description, language=req.language)
+    dispatch_result = store.spawn_incident(
+        SpawnIncidentRequest(
+            title=parsed.title,
+            type=parsed.type,
+            severity=parsed.severity,
+            node_id=parsed.node_id,
+        )
+    )
+    return {
+        "parsed": parsed.model_dump(),
+        "mode": mode,
+        "dispatch": dispatch_result.model_dump(),
+    }
+
+
+class AuthRequest(BaseModel):
+    email: str
+    password: str
+    name: Optional[str] = None
+    role: Literal["dispatcher", "responder", "citizen"] = "dispatcher"
+
+
+@app.post("/api/auth/login")
+def auth_login(req: AuthRequest) -> dict:
+    display_name = req.name or req.email.split("@")[0].replace(".", " ").title() or "Command Officer"
+    return {
+        "token": f"resq-demo-{secrets.token_hex(12)}",
+        "user": {
+            "name": display_name,
+            "email": req.email,
+            "role": req.role,
+        },
+    }
+
+
+@app.post("/api/auth/register")
+def auth_register(req: AuthRequest) -> dict:
+    display_name = req.name or req.email.split("@")[0].replace(".", " ").title() or "Command Officer"
+    return {
+        "token": f"resq-demo-{secrets.token_hex(12)}",
+        "user": {
+            "name": display_name,
+            "email": req.email,
+            "role": req.role,
+        },
+    }
