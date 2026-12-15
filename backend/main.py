@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import random
 import secrets
+import sqlite3
+import time
 from typing import Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -25,6 +27,104 @@ from rag_copilot import rag_copilot
 from routing.road_network import RoadNetwork, road_network as shared_road_network
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
+DB_PATH = Path(__file__).resolve().parent / "resq_ai.db"
+
+
+def _get_db_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _init_db() -> None:
+    with _get_db_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS incidents (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                division TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                node_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS dispatch_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                incident_id TEXT NOT NULL,
+                unit_id TEXT NOT NULL,
+                eta_min REAL NOT NULL,
+                algorithm TEXT NOT NULL,
+                timestamp TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+def _save_incident_db(inc: "Incident") -> None:
+    with _get_db_conn() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO incidents (id, title, division, severity, node_id, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (inc.id, inc.title, inc.type, inc.severity, inc.node_id, inc.status, inc.reported_at),
+        )
+        conn.commit()
+
+
+def _save_dispatch_db(incident_id: str, unit_id: str, eta_min: float, algorithm: str) -> None:
+    with _get_db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO dispatch_logs (incident_id, unit_id, eta_min, algorithm, timestamp)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (incident_id, unit_id, eta_min, algorithm, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+
+
+def _clear_and_seed_db(incidents: list["Incident"]) -> None:
+    with _get_db_conn() as conn:
+        conn.execute("DELETE FROM dispatch_logs")
+        conn.execute("DELETE FROM incidents")
+        for inc in incidents:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO incidents (id, title, division, severity, node_id, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (inc.id, inc.title, inc.type, inc.severity, inc.node_id, inc.status, inc.reported_at),
+            )
+        conn.commit()
+
+
+def _load_saved_incidents_db() -> list["Incident"]:
+    with _get_db_conn() as conn:
+        rows = conn.execute("SELECT id, title, division, severity, node_id, status, created_at FROM incidents").fetchall()
+    loaded: list[Incident] = []
+    for row in rows:
+        division = row["division"]
+        req_unit = UNIT_TYPE_BY_INCIDENT_TYPE.get(division, "ambulance")
+        loaded.append(
+            Incident(
+                id=row["id"],
+                title=row["title"],
+                type=division,
+                severity=row["severity"],
+                node_id=row["node_id"],
+                required_unit_type=req_unit,
+                status=row["status"],
+                reported_at=row["created_at"],
+            )
+        )
+    return loaded
 
 SEVERITY_PRIORITY = {
     "critical": 0,
@@ -264,6 +364,7 @@ class WorldStateResponse(BaseModel):
     active_routes: dict[str, list[str]] = {}
     hospitals: list[Hospital] = []
     preposition_zones: list[PrepositionZone] = []
+    replan_latency_ms: float = 0.0
     summary: WorldSummary
 
 
@@ -289,6 +390,7 @@ class DispatchResponse(BaseModel):
 
 class ResqAiDispatchResponse(DispatchResponse):
     conflicts_resolved: int = 0
+    replan_latency_ms: float = 0.0
     decision_explanations: list[DecisionExplanation] = []
     bid_log: list[CoordinatorBidLogEntry] = []
 
@@ -390,9 +492,23 @@ class WorldStateStore:
         self.edges: list[RoadEdge] = []
         self.incidents: list[Incident] = []
         self.responders: list[Responder] = []
-        self.reset()
+        _init_db()
+        self.reset(clear_db=False)
+        saved_incidents = _load_saved_incidents_db()
+        if saved_incidents:
+            existing_ids = {inc.id for inc in self.incidents}
+            saved_map = {inc.id: inc for inc in saved_incidents}
+            for inc in self.incidents:
+                if inc.id in saved_map:
+                    inc.status = saved_map[inc.id].status
+            for inc in saved_incidents:
+                if inc.id not in existing_ids:
+                    self.incidents.append(inc)
+        else:
+            for inc in self.incidents:
+                _save_incident_db(inc)
 
-    def reset(self) -> None:
+    def reset(self, clear_db: bool = True) -> None:
         """Reload initial network, incidents, and responders from JSON files."""
         self.road_network.reload()
         incidents_data = json.loads((self.data_dir / "incidents.json").read_text(encoding="utf-8"))
@@ -417,6 +533,8 @@ class WorldStateStore:
         ]
         self.incidents = [Incident(**inc) for inc in incidents_data]
         self.responders = [Responder(**res) for res in responders_data]
+        if clear_db:
+            _clear_and_seed_db(self.incidents)
 
     def _sync_edges_from_graph(self) -> None:
         for edge in self.edges:
@@ -463,6 +581,7 @@ class WorldStateStore:
             active_routes=active_routes,
             hospitals=BHUBANESWAR_HOSPITALS,
             preposition_zones=preposition_zones,
+            replan_latency_ms=getattr(self, "last_replan_latency_ms", 0.0),
             summary=WorldSummary(
                 total_incidents=len(self.incidents),
                 pending_incidents=pending,
@@ -533,6 +652,8 @@ class WorldStateStore:
             incident.status = "dispatched"
             incident.assigned_responder_id = chosen.id
             incident.eta_minutes = travel_time
+            _save_incident_db(incident)
+            _save_dispatch_db(incident.id, chosen.id, float(travel_time), "baseline")
 
             assignments.append(
                 DispatchAssignment(
@@ -624,6 +745,7 @@ class WorldStateStore:
             reported_at=reported_at,
         )
         self.incidents.append(new_incident)
+        _save_incident_db(new_incident)
         return self.run_resq_ai_dispatch()
 
     def fail_unit(self, req: FailUnitRequest) -> ResqAiDispatchResponse:
@@ -655,12 +777,14 @@ class WorldStateStore:
 
     def run_resq_ai_dispatch(self) -> ResqAiDispatchResponse:
         """Run multi-agent Contract Net Protocol bidding + SciPy global optimization."""
+        t0 = time.perf_counter()
         coordinator = DispatchCoordinator()
         result = coordinator.coordinate(
             incidents=self.incidents,
             responders=self.responders,
             route_fn=self._compute_route,
         )
+        self.last_replan_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
         incidents_by_id = {inc.id: inc for inc in self.incidents}
         responders_by_id = {res.id: res for res in self.responders}
@@ -677,6 +801,8 @@ class WorldStateStore:
             incident.status = "dispatched"
             incident.assigned_responder_id = responder.id
             incident.eta_minutes = bid.travel_time_min
+            _save_incident_db(incident)
+            _save_dispatch_db(incident.id, responder.id, float(bid.travel_time_min), "resq-ai")
 
             assignments.append(
                 DispatchAssignment(
@@ -698,6 +824,7 @@ class WorldStateStore:
             unassigned_incident_ids=result.unassigned_incident_ids,
             total_travel_cost=result.total_travel_cost,
             conflicts_resolved=result.conflicts_resolved,
+            replan_latency_ms=self.last_replan_latency_ms,
             decision_explanations=result.decision_explanations,
             bid_log=result.bid_log,
             world_state=self.get_world_state(),
@@ -770,6 +897,7 @@ class WorldStateStore:
             reported_at=reported_at,
         )
         self.incidents.append(new_incident)
+        _save_incident_db(new_incident)
         return self.run_resq_ai_dispatch()
 
     def fail_unit(self, req: FailUnitRequest) -> ResqAiDispatchResponse:
@@ -821,6 +949,23 @@ def get_world_state() -> WorldStateResponse:
     return store.get_world_state()
 
 
+@app.get("/api/db/status")
+def get_db_status() -> dict:
+    with _get_db_conn() as conn:
+        saved_incidents = conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
+        saved_dispatches = conn.execute("SELECT COUNT(*) FROM dispatch_logs").fetchone()[0]
+        rows = conn.execute(
+            "SELECT id, incident_id, unit_id, eta_min, algorithm, timestamp FROM dispatch_logs ORDER BY id DESC LIMIT 5"
+        ).fetchall()
+    return {
+        "database": "SQLite (resq_ai.db)",
+        "status": "connected",
+        "saved_incidents": int(saved_incidents),
+        "saved_dispatches": int(saved_dispatches),
+        "recent_records": [dict(r) for r in rows],
+    }
+
+
 @app.post("/api/dispatch/baseline", response_model=DispatchResponse)
 def dispatch_baseline() -> DispatchResponse:
     return store.run_baseline_dispatch()
@@ -828,6 +973,32 @@ def dispatch_baseline() -> DispatchResponse:
 
 @app.post("/api/dispatch/resq-ai", response_model=ResqAiDispatchResponse)
 def dispatch_resq_ai() -> ResqAiDispatchResponse:
+    return store.run_resq_ai_dispatch()
+
+
+@app.post("/api/units/{unit_id}/fail", response_model=ResqAiDispatchResponse)
+def fail_unit(unit_id: str) -> ResqAiDispatchResponse:
+    responder = next((r for r in store.responders if r.id == unit_id), None)
+    if responder is None:
+        raise HTTPException(status_code=404, detail="Unit not found")
+    responder.status = "offline"
+    if responder.assigned_incident_id is not None:
+        inc = next((i for i in store.incidents if i.id == responder.assigned_incident_id), None)
+        if inc is not None:
+            inc.status = "pending"
+            inc.assigned_responder_id = None
+            inc.eta_minutes = None
+    responder.assigned_incident_id = None
+    responder.route = []
+    return store.run_resq_ai_dispatch()
+
+
+@app.post("/api/incidents/{incident_id}/escalate", response_model=ResqAiDispatchResponse)
+def escalate_incident(incident_id: str) -> ResqAiDispatchResponse:
+    inc = next((i for i in store.incidents if i.id == incident_id), None)
+    if inc is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    inc.severity = "Critical"
     return store.run_resq_ai_dispatch()
 
 

@@ -127,6 +127,11 @@ export function MapPage({
             <span className="h-0.5 w-3 border-b-2 border-dashed border-rose-500" />
             Closed ({closedRoadCount})
           </span>
+          <span className="h-3 w-px bg-slate-700" />
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
+            Re-plan Latency:{' '}
+            {(((worldState as { replan_latency_ms?: number } | null)?.replan_latency_ms) ?? 0).toFixed(1)} ms
+          </span>
         </div>
 
         <button
@@ -178,6 +183,9 @@ export function MapPage({
                 respondersById={respondersById}
                 decisionExplanations={decisionExplanations}
                 bidLog={bidLog}
+                apiBaseUrl={apiBaseUrl}
+                onChaosSuccess={onChaosSuccess}
+                onChaosError={onChaosError}
               />
             )}
 
@@ -245,19 +253,47 @@ function InspectorIncidentView({
   respondersById,
   decisionExplanations,
   bidLog,
+  apiBaseUrl,
+  onChaosSuccess,
+  onChaosError,
 }: {
   incident: Extract<MapSelection, { kind: 'incident' }>['incident']
   nodesById: Map<string, RoadNode>
   respondersById: Map<string, Responder>
   decisionExplanations: DecisionExplanation[]
   bidLog: CoordinatorBidLogEntry[]
+  apiBaseUrl: string
+  onChaosSuccess: (data: ResqAiDispatchResponse, message: string) => void
+  onChaosError: (message: string) => void
 }) {
+  const [escalating, setEscalating] = useState(false)
   const node = nodesById.get(incident.node_id)
   const responder = incident.assigned_responder_id
     ? respondersById.get(incident.assigned_responder_id)
     : null
   const decision = decisionExplanations.find((d) => d.incident_id === incident.id)
   const bids = bidLog.filter((b) => b.incident_id === incident.id)
+
+  const handleEscalateSeverity = async () => {
+    setEscalating(true)
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/incidents/${incident.id}/escalate`, {
+        method: 'POST',
+      })
+      if (!res.ok) {
+        throw new Error(`Incident escalation failed (${res.status})`)
+      }
+      const data: ResqAiDispatchResponse = await res.json()
+      onChaosSuccess(
+        data,
+        `${incident.title} escalated to Critical — Contract Net re-dispatched.`
+      )
+    } catch (err) {
+      onChaosError(err instanceof Error ? err.message : 'Failed to escalate incident severity')
+    } finally {
+      setEscalating(false)
+    }
+  }
 
   return (
     <div className="space-y-3">
@@ -286,6 +322,17 @@ function InspectorIncidentView({
             </div>
           )}
         </div>
+        {incident.severity.toLowerCase() !== 'critical' && (
+          <button
+            type="button"
+            onClick={() => void handleEscalateSeverity()}
+            disabled={escalating}
+            className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            {escalating ? 'Escalating & Re-dispatching...' : 'Escalate Severity'}
+          </button>
+        )}
       </div>
 
       {responder?.route && responder.route.length > 0 && (
@@ -391,7 +438,7 @@ function InspectorResponderView({
             className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
           >
             <AlertTriangle className="h-3.5 w-3.5" />
-            {failing ? 'Reassigning Mission...' : 'Simulate Breakdown'}
+            {failing ? 'Reassigning Mission...' : 'Simulate Unit Breakdown'}
           </button>
         )}
       </div>

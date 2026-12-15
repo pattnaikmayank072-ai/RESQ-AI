@@ -84,17 +84,28 @@ export function App() {
   const [dispatching, setDispatching] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string>('')
+  const [dbSavedCount, setDbSavedCount] = useState<number>(0)
 
   const fetchWorldState = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch(`${API_BASE_URL}/api/world-state`)
+      const [res, dbRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/world-state`),
+        fetch(`${API_BASE_URL}/api/db/status`).catch(() => null),
+      ])
       if (!res.ok) {
         throw new Error(`Backend responded with status ${res.status}`)
       }
       const data: WorldState = await res.json()
       setWorldState(data)
+      if (dbRes && dbRes.ok) {
+        const dbData = (await dbRes.json()) as {
+          saved_incidents?: number
+          saved_dispatches?: number
+        }
+        setDbSavedCount((dbData.saved_incidents ?? 0) + (dbData.saved_dispatches ?? 0))
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to connect to backend API'
       setError(`Unable to load world state: ${msg}`)
@@ -241,6 +252,12 @@ export function App() {
         <Route
           element={
             <ProtectedCommandShell session={session}>
+              <div className="fixed top-3 right-4 z-50 pointer-events-none">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm">
+                  <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                  SQLite DB • {dbSavedCount} Saved
+                </span>
+              </div>
               <Layout
                 apiConnected={worldState !== null && !error}
                 loading={loading}
@@ -348,6 +365,9 @@ export function App() {
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <footer className="border-t border-slate-800/80 bg-slate-950/95 px-4 py-2 text-center text-[11px] text-slate-400">
+        RESQ-AI • Bhubaneswar Multi-Agent Emergency Command Suite | PS ID: GITACVPS003 • OSDMA &amp; NDMA Grounded • 23 Official Indian Languages
+      </footer>
     </BrowserRouter>
   )
 }

@@ -17,3 +17,49 @@
 .leaflet-container {
   background: #e2e8f0;
 }
+
+/* Civico-style bright daylight civic theme overrides */
+:root {
+  color-scheme: light;
+  --civico-bg: #f8fafc;
+  --civico-surface: #ffffff;
+  --civico-border: #e2e8f0;
+  --civico-text: #0f172a;
+  --civico-accent: #2563eb;
+}
+
+html,
+body,
+#root {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.civico-card,
+[class*="bg-slate-900"],
+[class*="bg-slate-950"] {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #e2e8f0 !important;
+}
+
+[class*="border-slate-800"],
+[class*="border-slate-700"] {
+  border-color: #e2e8f0 !important;
+}
+
+[class*="text-slate-100"],
+[class*="text-slate-200"] {
+  color: #0f172a !important;
+}
+
+[class*="text-slate-400"],
+[class*="text-slate-300"] {
+  color: #475569 !important;
+}
+
+.civico-accent,
+[class*="bg-blue-600"] {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
