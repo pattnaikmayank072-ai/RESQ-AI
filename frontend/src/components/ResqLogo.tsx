@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { Link } from 'react-router'
 
 interface ResqLogoProps {
   size?: 'sm' | 'md' | 'lg'
@@ -21,16 +22,20 @@ const SVG_SIZE_MAP = {
 export function ResqLogo({
   size = 'md',
   showText = true,
-  subtitle = 'CHAKRAVYUH 2.0 • BHUBANESWAR',
+  subtitle = 'BHUBANESWAR • OSDMA OPS',
 }: ResqLogoProps) {
   const uid = useId().replace(/:/g, '')
   const gradId = `resqShieldGrad-${uid}`
   const glowId = `resqGlow-${uid}`
 
   return (
-    <div className="flex items-center gap-3">
+    <Link
+      to="/"
+      className="group inline-flex cursor-pointer items-center gap-3 rounded-lg transition-opacity hover:opacity-90"
+      aria-label="RESQ-AI Home"
+    >
       <div
-        className={`relative flex shrink-0 items-center justify-center rounded-xl bg-slate-950/90 ring-1 ring-emerald-500/35 shadow-[0_0_20px_rgba(16,185,129,0.22)] ${SIZE_MAP[size]}`}
+        className={`relative flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-emerald-600 shadow-sm ring-1 ring-blue-700/20 ${SIZE_MAP[size]}`}
       >
         <svg
           viewBox="0 0 36 36"
@@ -41,12 +46,11 @@ export function ResqLogo({
         >
           <defs>
             <linearGradient id={gradId} x1="4" y1="3" x2="32" y2="33" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#10b981" />
-              <stop offset="55%" stopColor="#06b6d4" />
-              <stop offset="100%" stopColor="#38bdf8" />
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="100%" stopColor="#d1fae5" />
             </linearGradient>
             <filter id={glowId} x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="1.2" result="blur" />
+              <feGaussianBlur stdDeviation="0.8" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -55,14 +59,14 @@ export function ResqLogo({
           </defs>
           <path
             d="M18 3L5.5 8.2V17.4C5.5 25.1 10.8 31.3 18 33.5C25.2 31.3 30.5 25.1 30.5 17.4V8.2L18 3Z"
-            fill="#0f172a"
+            fill="rgba(15, 23, 42, 0.25)"
             stroke={`url(#${gradId})`}
             strokeWidth="2"
             strokeLinejoin="round"
           />
           <path
             d="M8.5 18.5H12.5L14.8 13.5L17.8 23.5L20.5 16L22.3 18.5H27.5"
-            stroke={`url(#${gradId})`}
+            stroke="#ffffff"
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -72,16 +76,16 @@ export function ResqLogo({
       </div>
       {showText && (
         <div>
-          <div className="bg-gradient-to-r from-emerald-300 via-cyan-300 to-sky-300 bg-clip-text text-sm font-extrabold tracking-wider text-transparent">
+          <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-emerald-600 bg-clip-text text-sm font-extrabold tracking-wider text-transparent">
             RESQ-AI
           </div>
           {subtitle && (
-            <div className="text-[10px] font-semibold tracking-wider text-slate-400">
+            <div className="text-[10px] font-semibold tracking-wider text-slate-500">
               {subtitle}
             </div>
           )}
         </div>
       )}
-    </div>
+    </Link>
   )
 }

@@ -2,15 +2,18 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
+import os
 from pathlib import Path
 import random
 import secrets
 from typing import Literal, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 import numpy as np
 from pydantic import BaseModel
+from sklearn.cluster import KMeans
 from sklearn.ensemble import RandomForestClassifier
 
 from optimization.coordinator import (
@@ -42,6 +45,149 @@ UNIT_TYPE_BY_INCIDENT_TYPE = {
     "surveillance": "drone",
 }
 
+class Hospital(BaseModel):
+    id: str
+    name: str
+    lat: float
+    lng: float
+    trauma_level: str
+    available_icu_beds: int
+
+
+BHUBANESWAR_HOSPITALS: list[Hospital] = [
+    Hospital(
+        id="hosp_aiims",
+        name="AIIMS Bhubaneswar Level-I Trauma",
+        lat=20.2314,
+        lng=85.7752,
+        trauma_level="Level-I",
+        available_icu_beds=14,
+    ),
+    Hospital(
+        id="hosp_kims",
+        name="KIMS Hospital Patia",
+        lat=20.3533,
+        lng=85.8189,
+        trauma_level="Level-I",
+        available_icu_beds=9,
+    ),
+    Hospital(
+        id="hosp_capital",
+        name="Capital Hospital Unit-6",
+        lat=20.2588,
+        lng=85.8266,
+        trauma_level="Level-II",
+        available_icu_beds=6,
+    ),
+    Hospital(
+        id="hosp_apollo",
+        name="Apollo Hospital Sainik School",
+        lat=20.3055,
+        lng=85.8317,
+        trauma_level="Level-I",
+        available_icu_beds=11,
+    ),
+]
+
+
+def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlng = math.radians(lng2 - lng1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlng / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def _recommend_hospital_for_incident(inc: Incident, nodes: list[RoadNode]) -> RecommendedHospital:
+    node_map = {n.id: n for n in nodes}
+    inc_node = node_map.get(inc.node_id) or (nodes[0] if nodes else None)
+    inc_lat = inc_node.lat if inc_node else 20.2961
+    inc_lng = inc_node.lng if inc_node else 85.8245
+
+    best_hosp = BHUBANESWAR_HOSPITALS[0]
+    best_score = -1
+    best_eta = 10.0
+
+    for hosp in BHUBANESWAR_HOSPITALS:
+        dist_km = _haversine_km(inc_lat, inc_lng, hosp.lat, hosp.lng)
+        eta_min = round(max(2.0, (dist_km / 28.0) * 60.0), 1)
+        trauma_bonus = 15 if hosp.trauma_level == "Level-I" else 5
+        bed_score = min(20, hosp.available_icu_beds * 2)
+        proximity_score = max(0, 65 - int(dist_km * 4))
+        score = min(99, max(45, proximity_score + trauma_bonus + bed_score))
+        if score > best_score:
+            best_score = score
+            best_hosp = hosp
+            best_eta = eta_min
+
+    return RecommendedHospital(
+        name=best_hosp.name,
+        eta_min=best_eta,
+        icu_beds=best_hosp.available_icu_beds,
+        match_score=best_score,
+    )
+
+
+def _compute_preposition_zones(incidents: list[Incident], nodes: list[RoadNode]) -> list[PrepositionZone]:
+    if not nodes:
+        return []
+    node_map = {n.id: n for n in nodes}
+    coords = []
+    for inc in incidents:
+        node = node_map.get(inc.node_id)
+        if node is not None:
+            coords.append([node.lat, node.lng])
+
+    if len(coords) < 2:
+        fallback_nodes = nodes[:3]
+        return [
+            PrepositionZone(
+                node_id=n.id,
+                landmark=n.label,
+                reason="Strategic high-connectivity corridor for rapid staging",
+            )
+            for n in fallback_nodes
+        ]
+
+    unique_coords = np.unique(np.array(coords, dtype=float), axis=0)
+    k = min(3, len(unique_coords))
+    kmeans = KMeans(n_clusters=k, n_init=10, random_state=42)
+    kmeans.fit(unique_coords)
+
+    zones: list[PrepositionZone] = []
+    seen_ids: set[str] = set()
+    for idx, center in enumerate(kmeans.cluster_centers_):
+        c_lat, c_lng = float(center[0]), float(center[1])
+        nearest = min(
+            nodes,
+            key=lambda n: _haversine_km(c_lat, c_lng, n.lat, n.lng),
+        )
+        if nearest.id in seen_ids:
+            continue
+        seen_ids.add(nearest.id)
+        zones.append(
+            PrepositionZone(
+                node_id=nearest.id,
+                landmark=getattr(nearest, "name", nearest.id),
+                reason=f"KMeans hotspot cluster #{idx + 1} centroid",
+            )
+        )
+
+    for n in nodes:
+        if len(zones) >= 3:
+            break
+        if n.id not in seen_ids:
+            seen_ids.add(n.id)
+            zones.append(
+                PrepositionZone(
+                    node_id=n.id,
+                    landmark=getattr(n, "name", n.id),
+                    reason="Secondary arterial staging point",
+                )
+            )
+    return zones[:3]
+
 
 class RoadNode(BaseModel):
     id: str
@@ -61,6 +207,19 @@ class RoadEdge(BaseModel):
     is_closed: bool = False
 
 
+class RecommendedHospital(BaseModel):
+    name: str
+    eta_min: float
+    icu_beds: int
+    match_score: int
+
+
+class PrepositionZone(BaseModel):
+    node_id: str
+    landmark: str
+    reason: str
+
+
 class Incident(BaseModel):
     id: str
     title: str
@@ -73,6 +232,7 @@ class Incident(BaseModel):
     eta_minutes: Optional[float] = None
     reported_at: str
     escalation_risk: int = 50
+    recommended_hospital: Optional[RecommendedHospital] = None
 
 
 class Responder(BaseModel):
@@ -102,6 +262,8 @@ class WorldStateResponse(BaseModel):
     incidents: list[Incident]
     responders: list[Responder]
     active_routes: dict[str, list[str]] = {}
+    hospitals: list[Hospital] = []
+    preposition_zones: list[PrepositionZone] = []
     summary: WorldSummary
 
 
@@ -281,12 +443,17 @@ class WorldStateStore:
                 pending_ratio=pending_ratio,
                 is_unassigned=inc.assigned_responder_id is None,
             )
+            if inc.type == "medical":
+                inc.recommended_hospital = _recommend_hospital_for_incident(inc, self.nodes)
+            else:
+                inc.recommended_hospital = None
 
         active_routes = {
             res.id: list(res.route)
             for res in self.responders
             if res.assigned_incident_id is not None and res.route
         }
+        preposition_zones = _compute_preposition_zones(self.incidents, self.nodes)
         return WorldStateResponse(
             city_name=self.city_name,
             nodes=self.nodes,
@@ -294,6 +461,8 @@ class WorldStateStore:
             incidents=self.incidents,
             responders=self.responders,
             active_routes=active_routes,
+            hospitals=BHUBANESWAR_HOSPITALS,
+            preposition_zones=preposition_zones,
             summary=WorldSummary(
                 total_incidents=len(self.incidents),
                 pending_incidents=pending,
@@ -689,6 +858,11 @@ def chaos_fail_unit(req: FailUnitRequest) -> ResqAiDispatchResponse:
     return store.fail_unit(req)
 
 
+@app.post("/api/units/{unit_id}/fail", response_model=ResqAiDispatchResponse)
+def fail_unit_by_id(unit_id: str) -> ResqAiDispatchResponse:
+    return store.fail_unit(FailUnitRequest(responder_id=unit_id))
+
+
 class BenchmarkBatchPoint(BaseModel):
     batch: str
     baseline_min: float
@@ -803,6 +977,165 @@ def parse_and_spawn_sos(req: ParseSosRequest) -> dict:
         "parsed": parsed.model_dump(),
         "mode": mode,
         "dispatch": dispatch_result.model_dump(),
+    }
+
+
+def _fallback_analyze_sos_image(filename: str, note: str, nodes: list[RoadNode]) -> dict:
+    combined = f"{filename} {note}".lower()
+    if any(w in combined for w in ("fire", "smoke", "burn", "flame", "blast")):
+        inc_type, severity, title = "fire", "critical", "Visual SOS: Active Fire Hazard"
+    elif any(w in combined for w in ("flood", "water", "cyclone", "collapse", "trapped")):
+        inc_type, severity, title = "rescue", "critical", "Visual SOS: Structural / Flood Rescue"
+    elif any(w in combined for w in ("crash", "accident", "injury", "blood", "ambulance", "medical")):
+        inc_type, severity, title = "medical", "high", "Visual SOS: Medical / Trauma Emergency"
+    elif any(w in combined for w in ("traffic", "block", "jam", "riot", "crowd")):
+        inc_type, severity, title = "police", "medium", "Visual SOS: Traffic / Crowd Disruption"
+    else:
+        inc_type, severity, title = "rescue", "high", "Visual SOS: Unclassified Field Hazard"
+
+    node_id = nodes[0].id if nodes else "n1"
+    for n in nodes:
+        if n.label.lower() in combined or n.id.lower() in combined:
+            node_id = n.id
+            break
+
+    return {
+        "title": title if not note.strip() else f"{title} ({note.strip()[:40]})",
+        "type": inc_type,
+        "severity": severity,
+        "node_id": node_id,
+        "confidence": 0.78,
+        "summary": "Deterministic offline visual-metadata hazard classification.",
+    }
+
+
+@app.post("/api/ai/analyze-sos-image")
+async def analyze_sos_image(
+    image: UploadFile = File(...),
+    note: str = Form(""),
+) -> dict:
+    image_bytes = await image.read()
+    mime_type = image.content_type or "image/jpeg"
+    mode = "deterministic_fallback"
+    analysis: Optional[dict] = None
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if api_key and image_bytes:
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=api_key)
+            node_choices = ", ".join(f"{n.id} ({n.label})" for n in store.nodes[:12])
+            prompt = (
+                "Analyze this emergency SOS image and optional citizen note. "
+                "Return strict JSON with keys: title (string), type (one of: medical, fire, police, rescue, recon), "
+                "severity (one of: critical, high, medium, low), node_id (choose best match from: "
+                f"{node_choices}), confidence (0-1 float), summary (1-sentence hazard verification). "
+                f"Citizen note: {note or 'None'}"
+            )
+            response = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=[
+                    types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                    prompt,
+                ],
+                config=types.GenerateContentConfig(response_mime_type="application/json"),
+            )
+            parsed_json = json.loads(response.text or "{}")
+            if isinstance(parsed_json, dict) and parsed_json.get("type"):
+                analysis = {
+                    "title": str(parsed_json.get("title", "Visual SOS Incident")),
+                    "type": str(parsed_json.get("type", "rescue")),
+                    "severity": str(parsed_json.get("severity", "high")),
+                    "node_id": str(parsed_json.get("node_id", store.nodes[0].id if store.nodes else "n1")),
+                    "confidence": float(parsed_json.get("confidence", 0.9)),
+                    "summary": str(parsed_json.get("summary", "Verified via Gemini Vision.")),
+                }
+                mode = "gemini_vision"
+        except Exception:
+            analysis = None
+
+    if analysis is None:
+        analysis = _fallback_analyze_sos_image(image.filename or "", note, store.nodes)
+
+    dispatch_result = store.spawn_incident(
+        SpawnIncidentRequest(
+            title=analysis["title"],
+            type=analysis["type"],
+            severity=analysis["severity"],
+            node_id=analysis["node_id"],
+        )
+    )
+    return {
+        "mode": mode,
+        "analysis": analysis,
+        "dispatch": dispatch_result.model_dump(),
+    }
+
+
+@app.post("/api/ai/after-action-report")
+def generate_after_action_report() -> dict:
+    world = store.get_world_state()
+    closed_roads = [
+        {"id": e.id, "from": e.source, "to": e.target}
+        for e in world.edges
+        if e.is_closed
+    ]
+    metrics = {
+        "city": world.city_name,
+        "total_incidents": world.summary.total_incidents,
+        "pending_incidents": world.summary.pending_incidents,
+        "dispatched_incidents": world.summary.dispatched_incidents,
+        "available_responders": world.summary.available_responders,
+        "dispatched_responders": world.summary.dispatched_responders,
+        "offline_responders": world.summary.offline_responders,
+        "active_routes_count": len(world.active_routes),
+        "closed_roads_count": len(closed_roads),
+        "preposition_zones": [z.model_dump() for z in world.preposition_zones],
+    }
+
+    mode = "deterministic_fallback"
+    report_text: Optional[str] = None
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if api_key:
+        try:
+            from google import genai
+
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                "You are the OSDMA (Odisha State Disaster Management Authority) AI Operations Chief. "
+                "Generate a concise, structured After-Action Executive Summary (Situation Overview, "
+                "Dispatch & Routing Performance, Road Closures & Bottlenecks, Pre-Positioning Recommendations) "
+                f"from these live metrics:\n{json.dumps(metrics, indent=2)}"
+            )
+            resp = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+            )
+            if resp.text and resp.text.strip():
+                report_text = resp.text.strip()
+                mode = "gemini"
+        except Exception:
+            report_text = None
+
+    if report_text is None:
+        zones_str = ", ".join(f"{z.landmark} ({z.node_id})" for z in world.preposition_zones) or "None"
+        report_text = (
+            f"OSDMA AFTER-ACTION EXECUTIVE SUMMARY — {world.city_name.upper()}\n"
+            f"1. Situation Overview: {world.summary.total_incidents} total incidents "
+            f"({world.summary.dispatched_incidents} dispatched, {world.summary.pending_incidents} pending).\n"
+            f"2. Fleet & Routing: {world.summary.dispatched_responders} units active on {len(world.active_routes)} "
+            f"optimized routes; {world.summary.available_responders} available, {world.summary.offline_responders} offline.\n"
+            f"3. Road Network: {len(closed_roads)} closed road segments factored into Dijkstra/A* rerouting.\n"
+            f"4. Pre-Positioning: Recommended staging zones at {zones_str}."
+        )
+
+    return {
+        "mode": mode,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "summary_metrics": metrics,
+        "report": report_text,
     }
 
 

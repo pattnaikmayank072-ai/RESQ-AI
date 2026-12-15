@@ -4,18 +4,16 @@
 @layer base {
   body {
     font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    background-color: #020617;
-    color: #f1f5f9;
+    background-color: #f8fafc;
+    color: #0f172a;
   }
 
   :where(a:any-link, button):focus-visible {
-    outline: 2px solid #38bdf8;
+    outline: 2px solid #2563eb;
     outline-offset: 2px;
   }
 }
-.leaflet-tile-pane {
-  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
-}
+
 .leaflet-container {
-  background: #0b1120;
+  background: #e2e8f0;
 }

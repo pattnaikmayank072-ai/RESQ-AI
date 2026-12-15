@@ -7,7 +7,9 @@ import { DashboardPage, type RunMetrics } from './pages/DashboardPage'
 import { FleetPage } from './pages/FleetPage'
 import { LandingPage } from './pages/LandingPage'
 import { MapPage } from './pages/MapPage'
+import { SimulationAuditPage } from './pages/SimulationAuditPage'
 import { SosPage } from './pages/SosPage'
+import { TraumaGridPage } from './pages/TraumaGridPage'
 import type {
   AuthSession,
   CoordinatorBidLogEntry,
@@ -300,7 +302,13 @@ export function App() {
           <Route
             path="/fleet"
             element={
-              <FleetPage responders={worldState?.responders ?? []} nodesById={nodesById} />
+              <FleetPage
+                apiBaseUrl={API_BASE_URL}
+                responders={worldState?.responders ?? []}
+                nodesById={nodesById}
+                onChaosSuccess={handleChaosSuccess}
+                onChaosError={handleChaosError}
+              />
             }
           />
           <Route path="/analytics" element={<AnalyticsPage apiBaseUrl={API_BASE_URL} />} />
@@ -311,6 +319,28 @@ export function App() {
                 apiBaseUrl={API_BASE_URL}
                 language={language}
                 onDispatchSuccess={handleChaosSuccess}
+              />
+            }
+          />
+          <Route
+            path="/hospitals"
+            element={
+              <TraumaGridPage
+                apiBaseUrl={API_BASE_URL}
+                worldState={worldState}
+                assignments={assignments}
+              />
+            }
+          />
+          <Route
+            path="/simulation"
+            element={
+              <SimulationAuditPage
+                apiBaseUrl={API_BASE_URL}
+                worldState={worldState}
+                assignments={assignments}
+                onWorldUpdate={handleChaosSuccess}
+                onRunResqAi={handleRunResqAiDispatch}
               />
             }
           />
