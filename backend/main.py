@@ -9,8 +9,10 @@ import random
 import secrets
 import sqlite3
 import time
+import traceback
 from typing import Literal, Optional
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 import numpy as np
@@ -28,6 +30,13 @@ from routing.road_network import RoadNetwork, road_network as shared_road_networ
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 DB_PATH = Path(__file__).resolve().parent / "resq_ai.db"
+ENV_PATH = Path(__file__).resolve().parent / ".env"
+load_dotenv(dotenv_path=ENV_PATH)
+
+
+def _get_gemini_api_key() -> str:
+    raw = os.getenv("GEMINI_API_KEY", "")
+    return raw.strip(" \t\r\n\"'")
 
 
 def _get_db_conn() -> sqlite3.Connection:
@@ -1121,11 +1130,28 @@ def query_ndma_rag(req: RagQueryRequest) -> dict:
         match = next((i for i in store.incidents if i.id == req.incident_id), None)
         if match:
             inc_summary = f"{match.id}: {match.title} ({match.severity} {match.type} at {match.node_id})"
-    return rag_copilot.query_sop(
-        query=req.query,
-        closed_roads=closed_roads,
-        active_incidents_summary=inc_summary,
-    )
+    try:
+        return rag_copilot.query_sop(
+            query=req.query,
+            closed_roads=closed_roads,
+            active_incidents_summary=inc_summary,
+        )
+    except Exception as e:
+        print(f"[RAG] Gemini/SOP query error, falling back to offline TF-IDF: {e}")
+        traceback.print_exc()
+        hits = rag_copilot.retrieve(req.query, top_k=3)
+        return {
+            "answer": (
+                f"Offline SOP Fallback: {hits[0].content}"
+                if hits
+                else "Offline SOP Fallback: Follow standard NDMA/OSDMA dispatch protocols."
+            ),
+            "mode": "tfidf_fallback",
+            "sources": [
+                {"id": h.id, "title": h.title, "category": h.category}
+                for h in hits
+            ],
+        }
 
 
 class ParseSosRequest(BaseModel):
@@ -1135,7 +1161,13 @@ class ParseSosRequest(BaseModel):
 
 @app.post("/api/ai/parse-sos")
 def parse_and_spawn_sos(req: ParseSosRequest) -> dict:
-    parsed, mode = rag_copilot.parse_sos(req.description, language=req.language)
+    try:
+        parsed, mode = rag_copilot.parse_sos(req.description, language=req.language)
+    except Exception as e:
+        print(f"[SOS] Gemini parse_sos error, falling back to offline parser: {e}")
+        traceback.print_exc()
+        parsed = rag_copilot._heuristic_parse_sos(req.description, language=req.language)
+        mode = "deterministic_fallback"
     dispatch_result = store.spawn_incident(
         SpawnIncidentRequest(
             title=parsed.title,
@@ -1190,7 +1222,7 @@ async def analyze_sos_image(
     mode = "deterministic_fallback"
     analysis: Optional[dict] = None
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = _get_gemini_api_key()
     if api_key and image_bytes:
         try:
             from google import genai
@@ -1224,7 +1256,9 @@ async def analyze_sos_image(
                     "summary": str(parsed_json.get("summary", "Verified via Gemini Vision.")),
                 }
                 mode = "gemini_vision"
-        except Exception:
+        except Exception as e:
+            print(f"[SOS Image] Gemini Vision error, falling back to offline analyzer: {e}")
+            traceback.print_exc()
             analysis = None
 
     if analysis is None:
@@ -1268,7 +1302,7 @@ def generate_after_action_report() -> dict:
 
     mode = "deterministic_fallback"
     report_text: Optional[str] = None
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = _get_gemini_api_key()
     if api_key:
         try:
             from google import genai
@@ -1287,7 +1321,9 @@ def generate_after_action_report() -> dict:
             if resp.text and resp.text.strip():
                 report_text = resp.text.strip()
                 mode = "gemini"
-        except Exception:
+        except Exception as e:
+            print(f"[AAR] Gemini report error, falling back to offline summary: {e}")
+            traceback.print_exc()
             report_text = None
 
     if report_text is None:

@@ -14,3 +14,5 @@ dist-ssr/
 # Environment variables
 .env
 .env.*
+*.env
+backend/.env

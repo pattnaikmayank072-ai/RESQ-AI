@@ -17,7 +17,7 @@ except Exception:  # pragma: no cover - optional runtime import guard
     genai_types = None  # type: ignore[assignment]
 
 
-GEMINI_MODEL = "gemini-4-hydrogen"
+GEMINI_MODEL = "gemini-2.5-flash"
 
 
 class SopSection(BaseModel):
