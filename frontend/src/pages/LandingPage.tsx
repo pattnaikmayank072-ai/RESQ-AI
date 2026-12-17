@@ -96,7 +96,7 @@ export function LandingPage() {
             </h1>
 
             <p className="max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
-              RESQ-AI unifies Multi-Agent Contract Net bidding, NetworkX dynamic road rerouting,
+              ResQ Grid unifies Multi-Agent Contract Net bidding, NetworkX dynamic road rerouting,
               RandomForest escalation scoring, and an NDMA-grounded RAG Copilot into a single
               real-time tactical command platform.
             </p>

@@ -205,7 +205,7 @@ export function Layout({
               className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              Run RESQ-AI Dispatch
+              Run ResQ Grid Dispatch
             </button>
 
             <button

@@ -168,7 +168,7 @@ export function TraumaGridPage({ worldState, assignments }: TraumaGridPageProps)
           <Building2 className="mx-auto h-8 w-8 text-emerald-600" />
           <h2 className="mt-3 text-lg font-bold text-slate-900">Loading Bhubaneswar Trauma Grid...</h2>
           <p className="mt-1 text-sm text-slate-600">
-            Waiting for live world state telemetry from the RESQ-AI backend.
+            Waiting for live world state telemetry from the ResQ Grid backend.
           </p>
         </div>
       </div>

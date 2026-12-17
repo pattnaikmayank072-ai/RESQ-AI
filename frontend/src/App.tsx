@@ -151,7 +151,7 @@ export function App() {
     try {
       const res = await fetch(`${API_BASE_URL}/api/dispatch/resq-ai`, { method: 'POST' })
       if (!res.ok) {
-        throw new Error(`RESQ-AI dispatch failed with status ${res.status}`)
+        throw new Error(`ResQ Grid dispatch failed with status ${res.status}`)
       }
       const data: ResqAiDispatchResponse = await res.json()
       setWorldState(data.world_state)
@@ -164,13 +164,13 @@ export function App() {
           computeRunMetrics(data.assignments, data.total_travel_cost, data.conflicts_resolved)
         )
         setStatusMessage(
-          `RESQ-AI Multi-Agent Dispatch assigned ${data.assignments.length} unit(s) (${data.total_travel_cost} min total cost, ${data.conflicts_resolved} conflict(s) resolved).`
+          `ResQ Grid Multi-Agent Dispatch assigned ${data.assignments.length} unit(s) (${data.total_travel_cost} min total cost, ${data.conflicts_resolved} conflict(s) resolved).`
         )
       } else {
         setStatusMessage('No pending incidents required dispatch. Reset scenario to re-run.')
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'RESQ-AI dispatch request failed')
+      setError(err instanceof Error ? err.message : 'ResQ Grid dispatch request failed')
     } finally {
       setDispatching(false)
     }
@@ -366,7 +366,7 @@ export function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <footer className="border-t border-slate-800/80 bg-slate-950/95 px-4 py-2 text-center text-[11px] text-slate-400">
-        RESQ-AI • Bhubaneswar Multi-Agent Emergency Command Suite | PS ID: GITACVPS003 • OSDMA &amp; NDMA Grounded • 23 Official Indian Languages
+        ResQ Grid • Bhubaneswar Multi-Agent Emergency Command Suite | PS ID: GITACVPS003 • OSDMA &amp; NDMA Grounded • 23 Official Indian Languages
       </footer>
     </BrowserRouter>
   )

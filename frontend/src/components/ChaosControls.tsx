@@ -100,7 +100,7 @@ export function ChaosControls({
       const data: ResqAiDispatchResponse = await res.json()
       onChaosSuccess(
         data,
-        `Spawned ${incidentSeverity.toUpperCase()} ${incidentType} incident "${title}" at ${effectiveNodeId}. RESQ-AI re-dispatched ${data.assignments.length} unit(s).`
+        `Spawned ${incidentSeverity.toUpperCase()} ${incidentType} incident "${title}" at ${effectiveNodeId}. ResQ Grid re-dispatched ${data.assignments.length} unit(s).`
       )
     } catch (err) {
       onChaosError(err instanceof Error ? err.message : 'Failed to spawn incident')

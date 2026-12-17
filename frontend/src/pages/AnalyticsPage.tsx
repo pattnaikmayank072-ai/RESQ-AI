@@ -40,7 +40,7 @@ export function AnalyticsPage({ apiBaseUrl }: AnalyticsPageProps) {
 
   const handleExportCsv = () => {
     if (!result) return
-    const headers = ['Batch', 'Baseline Avg (min)', 'RESQ-AI Avg (min)', 'Conflicts Avoided']
+    const headers = ['Batch', 'Baseline Avg (min)', 'ResQ Grid Avg (min)', 'Conflicts Avoided']
     const rows = result.series.map((row) => [
       row.batch,
       row.baseline_min.toString(),
@@ -63,7 +63,7 @@ export function AnalyticsPage({ apiBaseUrl }: AnalyticsPageProps) {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Analytics &amp; 100-Crisis Benchmark</h1>
           <p className="text-sm text-slate-600">
-            Monte Carlo stress test comparing Greedy Baseline vs. RESQ-AI across 100 randomized Bhubaneswar scenarios.
+            Monte Carlo stress test comparing Greedy Baseline vs. ResQ Grid across 100 randomized Bhubaneswar scenarios.
           </p>
         </div>
 
@@ -102,7 +102,7 @@ export function AnalyticsPage({ apiBaseUrl }: AnalyticsPageProps) {
           <div className="rounded-xl border border-slate-200 bg-white p-4 backdrop-blur-md">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-600">
               <Trophy className="h-4 w-4 text-amber-600" />
-              RESQ-AI Win Rate
+              ResQ Grid Win Rate
             </div>
             <div className="mt-2 text-3xl font-bold text-emerald-600">{result.win_rate}%</div>
           </div>
@@ -152,7 +152,7 @@ export function AnalyticsPage({ apiBaseUrl }: AnalyticsPageProps) {
                 />
                 <Legend />
                 <Bar dataKey="baseline_min" name="Greedy Baseline (min)" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="resq_min" name="RESQ-AI (min)" fill="#22d3ee" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="resq_min" name="ResQ Grid (min)" fill="#22d3ee" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="conflicts_avoided" name="Conflicts Avoided" fill="#10b981" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>

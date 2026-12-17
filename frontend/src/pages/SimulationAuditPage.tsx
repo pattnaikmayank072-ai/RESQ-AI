@@ -73,7 +73,7 @@ export function SimulationAuditPage({
         }
       }
       await onRunResqAi()
-      setDemoLog((prev) => [`[T+${(tick - 1) * 6}s] Triggered RESQ-AI dispatch`, ...prev])
+      setDemoLog((prev) => [`[T+${(tick - 1) * 6}s] Triggered ResQ Grid dispatch`, ...prev])
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Surge tick failed'
       setDemoLog((prev) => [`[Error] ${msg}`, ...prev])

@@ -203,7 +203,7 @@ export function DashboardPage({
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               <div>
                 <div className="text-xs font-semibold uppercase text-emerald-700">
-                  RESQ-AI Auction ({activeMode === 'resq-ai' ? 'Active' : 'Saved'})
+                  ResQ Grid Auction ({activeMode === 'resq-ai' ? 'Active' : 'Saved'})
                 </div>
                 <div className="text-xs text-slate-600">
                   {resqAiMetrics
@@ -374,7 +374,7 @@ export function DashboardPage({
             </div>
           ) : (
             <p className="text-xs text-slate-600">
-              Click &ldquo;Run RESQ-AI Dispatch&rdquo; in the top bar to view Contract Net auction decisions.
+              Click &ldquo;Run ResQ Grid Dispatch&rdquo; in the top bar to view Contract Net auction decisions.
               {assignments.length > 0 ? ` (${assignments.length} baseline assignment(s) active)` : ''}
             </p>
           )

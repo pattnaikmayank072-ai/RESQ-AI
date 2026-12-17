@@ -32,7 +32,7 @@ export function ResqLogo({
     <Link
       to="/"
       className="group inline-flex cursor-pointer items-center gap-3 rounded-lg transition-opacity hover:opacity-90"
-      aria-label="RESQ-AI Home"
+      aria-label="ResQ Grid Home"
     >
       <div
         className={`relative flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-emerald-600 shadow-sm ring-1 ring-blue-700/20 ${SIZE_MAP[size]}`}
@@ -42,7 +42,7 @@ export function ResqLogo({
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
           className={SVG_SIZE_MAP[size]}
-          aria-label="RESQ-AI Shield Pulse Logo"
+          aria-label="ResQ Grid Shield Pulse Logo"
         >
           <defs>
             <linearGradient id={gradId} x1="4" y1="3" x2="32" y2="33" gradientUnits="userSpaceOnUse">
@@ -77,7 +77,7 @@ export function ResqLogo({
       {showText && (
         <div>
           <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-emerald-600 bg-clip-text text-sm font-extrabold tracking-wider text-transparent">
-            RESQ-AI
+            ResQ Grid
           </div>
           {subtitle && (
             <div className="text-[10px] font-semibold tracking-wider text-slate-500">
